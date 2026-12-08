@@ -1,5 +1,5 @@
 import { readFirmware } from "./firmware.js";
-import { checkPresets, curveLayout, decodeBank, loadCodec, loadVoices, loadWindlist, packBank } from "./rom-patches.js";
+import { checkPresets, curveLayout, decodeBank, loadCodec, loadVoices, loadWindlist, packBank, readRomBanks, VOICE_BYTES, VOICE_COUNT } from "./rom-patches.js";
 import { BANK_CAPACITY, makePackage, makeRomOnlyPackage, unpackTemplate } from "./rom-package.js";
 import { localAssets } from "./rom-data.js";
 import { CAPTURE_BYTES, readMidiBank } from "./midi-bank.js";
@@ -8,7 +8,7 @@ export function isMidiCapture(file) {
   return /\.syx$/i.test(file.name);
 }
 
-export async function buildFromRom({ template, rom, windlist, wasm, scaffold, manifest, pressure }, progress = () => {}) {
+export async function buildFromRom({ template, rom, windlist, voices: edited, wasm, scaffold, manifest, pressure }, progress = () => {}) {
   const midi = isMidiCapture(rom);
   if (midi) {
     if (!template) throw new Error("A MIDI bank capture needs the full-effects base package 89351DDE.");
@@ -16,18 +16,30 @@ export async function buildFromRom({ template, rom, windlist, wasm, scaffold, ma
   } else if (rom.size !== 1024 * 1024) {
     throw new Error("Choose a raw 1 MiB VL-70m ROM dump.");
   }
-  if (windlist.size !== 0xc00 + 37 * 0x60e) throw new Error("Choose the original 37-voice BEST-OF.LIB.");
+  if (edited ? midi || edited.length !== VOICE_COUNT || edited.some(voice => voice.length !== VOICE_BYTES)
+    : windlist?.size !== 0xc00 + 37 * 0x60e) {
+    throw new Error(edited ? "Use a local ROM and 293 complete native records."
+      : "Choose the original 37-voice BEST-OF.LIB.");
+  }
   const [source, library, base] = await Promise.all([
     rom.arrayBuffer().then((bytes) => new Uint8Array(bytes)),
-    windlist.arrayBuffer().then((bytes) => new Uint8Array(bytes)),
+    edited ? null : windlist.arrayBuffer().then((bytes) => new Uint8Array(bytes)),
     template ? readFirmware(template) : null,
   ]);
   const layout = base ? unpackTemplate(base.image) : null;
-  const input = midi ? {
-    voices: [...readMidiBank(source, layout.presetTables), ...await loadWindlist(library)],
-    order: "raw MIDI capture",
-    curves: curveLayout(layout.presetTables.subarray(300)),
-  } : await loadVoices(source, library);
+  let input;
+  if (edited) {
+    const { image, order } = await readRomBanks(source);
+    input = { image, order, voices: edited, curves: curveLayout(image.subarray(0xcd070, 0xcd070 + 69 * 12)) };
+  } else if (midi) {
+    input = {
+      voices: [...readMidiBank(source, layout.presetTables), ...await loadWindlist(library)],
+      order: "raw MIDI capture",
+      curves: curveLayout(layout.presetTables.subarray(300)),
+    };
+  } else {
+    input = await loadVoices(source, library);
+  }
   const { voices, order, curves, image } = input;
   const codec = await loadCodec(wasm);
   try {

@@ -56,13 +56,18 @@ static void fmpm_draw_lcd_name(const char *name, int top, unsigned rows)
 
 static void fmpm_draw_home_patch(const struct fmpm_panel_view *view, int top, unsigned rows)
 {
-    static const char *const banks[] = {"BANK 1", "BANK 2", "CUSTOM"};
+    static const char *const banks[] = {
+        "BANK 1", "BANK 2", "CUSTOM",
+#if FMPM_WINDLIST_COUNT
+        [FMPM_WINDLIST_BANK] = "BANK 3",
+#endif
+    };
     char program[] = "PGM 000";
     unsigned number = (unsigned)view->program + 1u;
     program[4] += number / 100u;
     program[5] += number / 10u % 10u;
     program[6] += number % 10u;
-    cv_text(13, 13 - top, &FONT_M, banks[view->bank <= FMPM_CUSTOM_BANK ? view->bank : 0], FMPM_LCD_INK);
+    cv_text(13, 13 - top, &FONT_M, banks[view->bank < sizeof banks / sizeof banks[0] ? view->bank : 0], FMPM_LCD_INK);
     cv_text(227 - text_w(&FONT_M, program), 13 - top, &FONT_M, program, FMPM_LCD_INK);
     cv_rect(13, 42 - top, 214, 1, FMPM_LCD_RULE);
     cv_rect(13, 119 - top, 214, 1, FMPM_LCD_RULE);

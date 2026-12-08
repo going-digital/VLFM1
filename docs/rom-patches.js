@@ -4,8 +4,8 @@ import { sha256hex } from "./vendor/fm1-base/fm1pkg.js";
 const ROM_BYTES = 1 << 20;
 const BANK_START = 0x4b048;
 export const VOICE_BYTES = 0x60e;
-const ROM_VOICES = 256;
-const WINDLIST_VOICES = 37;
+export const ROM_VOICES = 256;
+export const WINDLIST_VOICES = 37;
 export const VOICE_COUNT = ROM_VOICES + WINDLIST_VOICES;
 const BANK_END = BANK_START + ROM_VOICES * VOICE_BYTES;
 const INDEX_BYTES = (VOICE_COUNT + 1) * 4;
@@ -18,7 +18,7 @@ const FORMATS = [[1,1], [1,1], [1,2], [1,2], [2,1], [2,1], [2,2], [2,2],
   [1,2], [1,2], [2,2], [2,2], [1,2], [2,2], [2,2]];
 const text = new TextDecoder("ascii");
 
-async function normalizeRom(bytes) {
+export async function normalizeRom(bytes) {
   if (bytes.length !== ROM_BYTES) throw new Error("Choose a raw 1 MiB VL-70m ROM dump.");
   const image = bytes.slice();
   for (const order of ["CPU byte order", "word-swapped byte order"]) {
@@ -36,8 +36,31 @@ async function normalizeRom(bytes) {
   throw new Error("This ROM differs from the supported VL-70m revision outside the two preset banks.");
 }
 
-function recordsIn(bytes, start, count) {
+export function recordsIn(bytes, start, count) {
   return Array.from({ length: count }, (_, i) => bytes.subarray(start + i * VOICE_BYTES, start + (i + 1) * VOICE_BYTES));
+}
+
+export async function readRomBanks(bytes) {
+  const { image, order } = await normalizeRom(bytes);
+  const voices = recordsIn(image, BANK_START, ROM_VOICES);
+  return { image, order, voices };
+}
+
+export function replaceRomBanks(base, voices) {
+  if (voices.length !== ROM_VOICES || voices.some(voice => voice.length !== VOICE_BYTES)) {
+    throw new Error("The ROM needs two complete banks of 128 native voice records.");
+  }
+  checkPresets(voices);
+  const image = base.image.slice();
+  voices.forEach((voice, i) => image.set(voice, BANK_START + i * VOICE_BYTES));
+  if (base.order === "word-swapped byte order") {
+    for (let i = 0; i < image.length; i += 2) {
+      const high = image[i];
+      image[i] = image[i + 1];
+      image[i + 1] = high;
+    }
+  }
+  return image;
 }
 
 export async function loadVoices(rom, library) {

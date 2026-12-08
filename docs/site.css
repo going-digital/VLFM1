@@ -74,3 +74,20 @@ progress { width: 100%; accent-color: var(--lcd); }
 .package-info:empty { display: none; }
 #error, #package-error, #rom-error, #capture-error { color: #ffb19d; }
 footer { color: var(--muted); padding-block: 1rem 2.5rem; border-top: 1px solid var(--line); font-size: .9rem; }
+
+.voice-workspace, .voice-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 1rem;
+  margin: 1rem 0;
+}
+.voice-workspace fieldset {
+  min-width: 0;
+  display: grid;
+  gap: .4rem;
+}
+.voice-workspace select { width: 100%; }
+.voice-fields label { display: grid; gap: .25rem; align-content: start; }
+.voice-fields input { max-width: 100%; }
+#voice-model-frame { width: 100%; min-height: 28rem; border: 0; margin-top: .75rem; }
+#voice-model { margin: .6rem 0; }

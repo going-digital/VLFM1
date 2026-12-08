@@ -1752,7 +1752,7 @@
  #if FELUCCA_USB_HOST
          usb_host_task(fm1_ms);                      /* the host's mode change and connecting (plat_usb_host) */
  #endif
-@@ -1515,7 +1934,11 @@
+@@ -1515,7 +1934,14 @@
              const uint8_t *p;
              uint32_t n;
              took = 0;
@@ -1760,6 +1760,9 @@
 +            if (ota_frame_get(&p, &n) && (ann_frame(p, n, fm1_ms) ||
 +#if FM1B_CPU_396
 +                                          clock_trial_frame(p, n) ||
++#endif
++#if FMPM_ROM_ONLY
++                                          fmpm_voice_dump(p, n) ||
 +#endif
 +                                          log_frame(p, n) || CL_REQUEST(p, n) ||
                                            DS_REQUEST(p, n) || remote_frame(p, n)

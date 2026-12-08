@@ -1,9 +1,11 @@
 import { captureVl70m } from "./midi-capture.js";
 import { livePorts } from "./vendor/fm1-base/fm1ports.js";
+import { customBlock, readCustomDump } from "./voice-files.js";
 
 const get = (id) => document.getElementById(id);
 const connect = get("capture-connect");
 const start = get("capture-start");
+const custom = get("capture-custom");
 const cancel = get("capture-cancel");
 const input = get("capture-input");
 const output = get("capture-output");
@@ -14,6 +16,7 @@ const progress = get("capture-progress");
 const status = get("capture-status");
 const error = get("capture-error");
 const download = get("capture-download");
+const library = get("capture-library");
 let midi, session, downloadUrl;
 
 function fillPorts(select, ports, placeholder) {
@@ -24,6 +27,7 @@ function fillPorts(select, ports, placeholder) {
 function refresh() {
   settings.disabled = !midi || !!session;
   start.disabled = !midi || !!session || !input.value || !output.value;
+  custom.disabled = !midi || !!session || !input.value;
   cancel.hidden = !session;
   connect.disabled = !navigator.requestMIDIAccess || !!session;
 }
@@ -66,6 +70,7 @@ start.addEventListener("click", async () => {
   error.textContent = "";
   if (downloadUrl) URL.revokeObjectURL(downloadUrl);
   download.hidden = true;
+  library.hidden = true;
   try {
     const { capture, andeanNormalized } = await captureVl70m({
       input: receive,
@@ -82,7 +87,9 @@ start.addEventListener("click", async () => {
     });
     downloadUrl = URL.createObjectURL(new Blob([capture], { type: "application/octet-stream" }));
     download.href = downloadUrl;
+    download.download = "VL70m-preset-banks.syx";
     download.hidden = false;
+    library.hidden = false;
     progress.value = 256;
     status.textContent = andeanNormalized ? "All 256 presets captured. Andean’s unused breakpoint was normalized."
       : "All 256 presets captured. Save the voice set below.";
@@ -96,6 +103,83 @@ start.addEventListener("click", async () => {
     showPorts();
   }
 });
+
+function receiveCustom(port, number, signal) {
+  return new Promise((resolve, reject) => {
+    const frames = [];
+    let pause;
+    function finish(error, data) {
+      clearTimeout(timeout);
+      clearTimeout(pause);
+      port.removeEventListener("midimessage", onMidi);
+      port.removeEventListener("statechange", onDisconnect);
+      signal.removeEventListener("abort", onAbort);
+      if (error) reject(error);
+      else resolve(data);
+    }
+    function onAbort() { finish(signal.reason); }
+    function onDisconnect() {
+      if (port.state === "disconnected") finish(new Error("The Yamaha MIDI input disconnected."));
+    }
+    function complete() {
+      try {
+        const data = new Uint8Array(frames.reduce((size, frame) => size + frame.length, 0));
+        let offset = 0;
+        for (const frame of frames) {
+          data.set(frame, offset);
+          offset += frame.length;
+        }
+        const count = readCustomDump(data).length;
+        finish(null, { data, count });
+      } catch (error) { finish(error); }
+    }
+    function onMidi({ data }) {
+      if (data[0] !== 0xf0 || data[1] !== 0x43 || data[2] !== number || data[3] !== 0x57) return;
+      try {
+        if (!customBlock(data)) return;
+        frames.push(data.slice());
+        clearTimeout(pause);
+        pause = setTimeout(complete, 1500);
+      } catch (error) { finish(error); }
+    }
+    const timeout = setTimeout(() => finish(new Error("No complete Yamaha Custom dump arrived.")), 45000);
+    port.addEventListener("midimessage", onMidi);
+    port.addEventListener("statechange", onDisconnect);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+custom.addEventListener("click", async () => {
+  const receive = midi?.inputs.get(input.value);
+  if (session || !receive || !device.reportValidity()) return;
+  session = new AbortController();
+  refresh();
+  progress.hidden = true;
+  error.textContent = "";
+  if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+  download.hidden = true;
+  library.hidden = true;
+  try {
+    await receive.open();
+    session.signal.throwIfAborted();
+    status.textContent = "On the VL-70m, choose UTIL → DUMPOUT → CUSTOM and send C1–C6 or ALL.";
+    const { data, count } = await receiveCustom(receive, Number(device.value) - 1, session.signal);
+    downloadUrl = URL.createObjectURL(new Blob([data], { type: "application/octet-stream" }));
+    download.href = downloadUrl;
+    download.download = "VL70m-custom.syx";
+    download.hidden = false;
+    library.hidden = false;
+    status.textContent = `Received ${count} Custom voices.`;
+  } catch (cause) {
+    status.textContent = session.signal.aborted ? "Capture cancelled." : "";
+    if (!session.signal.aborted) error.textContent = cause.message;
+  } finally {
+    session = null;
+    cancel.disabled = false;
+    showPorts();
+  }
+});
+
 cancel.addEventListener("click", () => {
   cancel.disabled = true;
   session?.abort();

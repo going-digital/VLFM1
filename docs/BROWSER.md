@@ -45,6 +45,20 @@ The raw serial tool preserves high-bit Element bytes by reading the Yamaha's dec
 
 The VL-70m emulator returned 3,840 bulk frames across both stock banks. The raw serial capture matched all 256 ROM records and reproduced package `89351DDE` with Windlist. The Web MIDI capture preserves the original records for the other 255 voices. Andean's temporary edits and recall were verified against the emulated Yamaha firmware. A physical VL-70m capture and replacement-ROM verification remain open.
 
+## Edit and merge voices
+
+1. Under **Voice library**, load a supported VL-70m ROM as the base. It supplies the two 128-slot preset banks and the tables needed to build firmware. Add `BEST-OF.LIB` to initialize **Bank 3**.
+2. Add another ROM, a Yamaha voice library or Custom SysEx dump, or a saved `.vlbank` or `.vlvoice`. To capture Yamaha presets over MIDI, use **Capture 256 presets**, then **Open captured presets in voice library**. For Custom voices, select **Receive Yamaha Custom dump**, then send a Custom dump from the VL-70m’s **UTIL → DUMPOUT → CUSTOM** menu. Save any unsaved Yamaha edits before recalling presets.
+3. Select a voice in the library. Change names, performance settings and controllers under **Voice and performance parameters**. Use **Physical model and breakpoints** for the driver, reed, envelopes and other Element settings. Select **Apply model edits** to write the changes to the library voice. [Model editor source](vendor/vl-model/SOURCE.md)
+4. Choose a destination and copy a single voice or a complete bank starting at that slot. The firmware has two banks of 128 presets and 37 slots in **Bank 3**. Save a voice or library bank locally to reopen it later.
+5. Select **Save edited Yamaha ROM** to export the two preset banks inside a copy of the base ROM, in the base ROM’s byte order. Select **Build firmware from these banks** to include the edited presets and Windlist in a VLFM1 package. Play or install that package from the same page.
+
+### Read from an FM-1
+
+Connect the FM-1 in USB device mode with a ROM-only build that supports voice export. Under **Read voices from an FM-1 over USB MIDI**, select the FM-1 input and output, then choose a bank and program. Reading a voice or whole bank uses a dedicated read-only USB SysEx request and leaves the playing preset selected. Empty Custom slots are skipped. Save a `.vlbank` or `.vlvoice` to preserve the complete contents of a Custom slot, including any FM-1 extensions.
+
+Yamaha ROM slots and VLFM1 factory slots use native Yamaha records. Copying an extended Custom voice into a factory bank prompts before using its native record. The source voice keeps its extensions. ROM exports contain the two Yamaha preset banks. The separate Windlist bank is included in the FM-1 package.
+
 ## Play the firmware
 
 Select **Start emulator** to boot the package in [fm1-emu](https://github.com/joakimeriksson/fm1-emu). Play the on-screen panel or focus it and use the computer keyboard. To use a wind controller, select **Connect MIDI controller** and choose its MIDI input. The firmware's own MIDI channel and breath settings apply.

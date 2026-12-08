@@ -587,6 +587,64 @@ static const uint8_t *fmpm_load_custom_slot(unsigned slot, bool *extended, bool 
     return record;
 }
 
+#if FMPM_ROM_ONLY && !defined(PLAT_HOST)
+/* USB librarian reads run on the main loop. Keep their snapshot separate
+ * from the audio core's decompression cache and the editable Custom slots. */
+static bool fmpm_voice_dump(const uint8_t *p, uint32_t n)
+{
+    if (n != 8 || p[0] != 0x7d || p[1] != 0x56 || p[2] != 0x4c || p[3] != 1)
+        return false;
+    static PLAT_POOL uint8_t snapshot[FMPM_CUSTOM_EDIT_BYTES];
+    static unsigned length, bank, program;
+    unsigned offset = (unsigned)p[6] * 128u + p[7];
+    unsigned status = 0;
+    if (!offset) {
+        bank = p[4];
+        program = p[5];
+        length = 0;
+        if (bank == FMPM_CUSTOM_BANK && program < FMPM_CUSTOM_SLOTS &&
+            fmpm_custom_slots[program]) {
+            unsigned size = plat_store_size(OBJ_CUSTOM_FIRST + program);
+            if (size >= FMPM_PATCH_BYTES && size <= sizeof snapshot) {
+                memcpy(snapshot, fmpm_custom_slots[program], size);
+                length = size;
+            }
+        } else if (bank == 0 || bank == 1 || bank == FMPM_WINDLIST_BANK) {
+            _Static_assert(FMPM_PATCH_GROUP_BYTES <= sizeof snapshot, "One preset per ROM-only stream");
+            if (fmpm_patch_read(factory_bank, sizeof(factory_bank), bank, program, snapshot))
+                length = FMPM_PATCH_BYTES;
+        }
+    }
+    if (bank != p[4] || program != p[5] || (length && offset >= length))
+        status = 2;
+    else if (!length)
+        status = 1;
+    unsigned count = status ? 0 : length - offset;
+    if (count > 49)
+        count = 49;
+    uint8_t reply[72] = {0xf0, 0x7d, 0x56, 0x4c, 2, p[4], p[5], p[6], p[7],
+                         status, length >> 7, length & 127u, count};
+    unsigned write = 13;
+    for (unsigned i = 0; i < count;) {
+        unsigned mask_slot = write++;
+        unsigned mask = 0;
+        for (unsigned bit = 0; bit < 7 && i < count; ++bit, ++i) {
+            unsigned value = snapshot[offset + i];
+            mask |= (value >> 7) << bit;
+            reply[write++] = value & 127u;
+        }
+        reply[mask_slot] = mask;
+    }
+    unsigned checksum = 0;
+    for (unsigned i = 4; i < write; ++i)
+        checksum += reply[i];
+    reply[write++] = (uint8_t)(-checksum & 127u);
+    reply[write++] = 0xf7;
+    ota_wire_send(reply, write);
+    return true;
+}
+#endif
+
 static void fmpm_save_custom_voice(void)
 {
     for (unsigned slot = 0; slot < FMPM_CUSTOM_SLOTS; ++slot) {

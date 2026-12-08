@@ -128,8 +128,8 @@ clearBase.addEventListener("click", () => {
   resetBuild();
 });
 
-build.addEventListener("click", async () => {
-  if (build.disabled) return;
+async function buildFirmware(inputs) {
+  if (busy || reading) return false;
   resetBuild();
   reading = true;
   refreshControls();
@@ -148,11 +148,11 @@ build.addEventListener("click", async () => {
         }
       };
       worker.onerror = () => reject(new Error("The browser ROM builder could not start."));
-      worker.postMessage({ template: fileInput.files[0], rom: romInput.files[0], windlist: windlistInput.files[0] });
+      worker.postMessage({ template: fileInput.files[0], ...inputs });
     });
     downloadUrl = URL.createObjectURL(new Blob([result.bytes], { type: "application/octet-stream" }));
     download.href = downloadUrl;
-    const source = result.order === "raw MIDI capture" ? "MIDI" : "ROM";
+    const source = inputs.voices ? "Edited" : result.order === "raw MIDI capture" ? "MIDI" : "ROM";
     download.download = `VLFM1-${source}-Windlist-${result.hash.slice(0, 8)}.fwsc`;
     download.hidden = false;
     if (result.warnings.length) {
@@ -166,6 +166,7 @@ build.addEventListener("click", async () => {
     const profile = base ? "Full-effects" : "ROM-only";
     romStatus.textContent = `${profile} build ready. Verified 256 presets and 37 Windlist voices (${result.order}).`;
     useFirmware(result);
+    return true;
   } catch (error) {
     romStatus.textContent = "";
     romError.textContent = error.message;
@@ -175,7 +176,17 @@ build.addEventListener("click", async () => {
     reading = false;
     refreshControls();
   }
+}
+
+build.addEventListener("click", () => {
+  if (!build.disabled) buildFirmware({ rom: romInput.files[0], windlist: windlistInput.files[0] });
 });
+
+export async function buildEditedVoices(rom, voices) {
+  const ready = await buildFirmware({ rom, voices });
+  if (!ready) throw new Error(romError.textContent || "The installer is busy.");
+  document.getElementById("build").scrollIntoView({ block: "start" });
+}
 
 connect.addEventListener("click", async () => {
   if (connect.disabled) return;

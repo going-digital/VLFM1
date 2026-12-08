@@ -2,7 +2,7 @@
 
 VLFM1 is development firmware for the M-VAVE FM-1. It plays the Yamaha VL70-m’s two banks of 128 factory voices and can import six Yamaha Custom voices. The synth sounds one note at a time. It is designed for an external MIDI wind controller, with the onboard keys available for auditioning and playing.
 
-This guide covers the 360 MHz C firmware. The optional ZX0 build adds a separate Windlist bank alongside the original factory banks. See [build status](docs/VALIDATION.md) for known limitations. The FM-1 appears as **VL for FM-1** over USB MIDI. [M-VAVE FM-1 manual](https://manualf.oss-cn-hongkong.aliyuncs.com/manual/MIDI-KEYBOARD/FM-1-manual.pdf) · [Yamaha VL70-m owner’s manual](https://uk.yamaha.com/files/download/other_assets/6/314686/VL70mG1.pdf)
+This guide covers the 360 MHz C firmware. The optional ZX0 build adds **BANK 3**, initialized with Windlist voices, alongside the original factory banks. See [build status](docs/VALIDATION.md) for known limitations. The FM-1 appears as **VL for FM-1** over USB MIDI. [M-VAVE FM-1 manual](https://manualf.oss-cn-hongkong.aliyuncs.com/manual/MIDI-KEYBOARD/FM-1-manual.pdf) · [Yamaha VL70-m owner’s manual](https://uk.yamaha.com/files/download/other_assets/6/314686/VL70mG1.pdf)
 
 - [Install or update](#install-or-update)
 - [Play your first note](#play-your-first-note)
@@ -110,15 +110,15 @@ On **HOME**, select a bank with **SEL** or the **SELECT** encoder, then turn **P
 | Factory Bank 1 | 33 | 0 | 0–127 |
 | Factory Bank 2 | 33 | 1 | 0–127 |
 | Custom | 33 | 2 | 0–5 for slots 1–6 |
-| Windlist, in the ZX0 build | 33 | 3 | 0–36 for programs 1–37 |
+| Bank 3, in the ZX0 build | 33 | 3 | 0–36 for programs 1–37 |
 | VL-XG base or variation | 81 | 112–119 | Use the Yamaha VL-XG voice list. A missing variation uses the base voice if available. |
 | VL-XG explicit variation | 97 | 112–119 | Use the Yamaha VL-XG voice list. The current voice stays selected if there is no mapping. |
 
-The panel shows programs **1–128** for each factory bank and **1–37** for the optional Windlist bank. For example, to select Bank 1, Program 64 (**Waterphn**), send CC0 = 33, CC32 = 0, and Program Change **63**. If your controller’s menus number programs from 1, select **64** there. A patch recall interrupts held notes and clears effect tails. Release the current note before switching voices during a performance. [Yamaha VL70-m List Book, factory banks and VL-XG voice maps](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf)
+The panel shows programs **1–128** for each original factory bank and **1–37** for **BANK 3**. For example, to select Bank 1, Program 64 (**Waterphn**), send CC0 = 33, CC32 = 0, and Program Change **63**. If your controller’s menus number programs from 1, select **64** there. A patch recall interrupts held notes and clears effect tails. Release the current note before switching voices during a performance. [Yamaha VL70-m List Book, factory banks and VL-XG voice maps](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf)
 
 ## Copy and edit Custom voices
 
-1. Select a voice in either factory bank, **Custom**, or **Windlist** when available. Press **SAVE** from HOME to copy it. **EDIT**, **FX**, **ENV**, or **LFO** on a factory or Windlist voice opens the copy screen before editing. On a Custom voice, these buttons open its editor directly.
+1. Select a voice in **BANK 1**, **BANK 2**, **BANK 3** when available, or **CUSTOM**. Press **SAVE** from HOME to copy it. **EDIT**, **FX**, **ENV**, or **LFO** on a factory voice opens the copy screen before editing. On a Custom voice, these buttons open its editor directly.
 2. Turn **PRESET** to pick a Custom slot. Press **SEL** or **SAVE** to copy. An occupied slot requires a second confirmation. Press **HOME** to cancel before copying.
 3. In the **EDIT** or **FX** menu, turn **SELECT** to choose a group and press **SEL** to open it. Turn **SELECT** to browse fields and **K1** to change a value. Press **EDIT** or **FX** to return to their menus or use **ENV** or **LFO** to jump directly to those groups. All pages share the same draft.
 4. Audition via the piano keys or your MIDI controller. The next phrase uses the draft once the current note has been released. Press **SAVE** between phrases to store the edited voice in its Custom slot.

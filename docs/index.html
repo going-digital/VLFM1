@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="./site.css">
   <script type="module" src="./install.js"></script>
   <script type="module" src="./midi-capture-ui.js"></script>
+  <script type="module" src="./voice-workshop.js"></script>
 </head>
 <body>
   <header class="masthead">
@@ -15,6 +16,7 @@
       <a class="wordmark" href="./">VLFM1</a>
       <nav aria-label="On this page">
         <a href="#capture">Capture presets</a>
+        <a href="#voices">Edit voices</a>
         <a href="#build">Build firmware</a>
         <a href="#emulator">Emulator</a>
         <a href="#install">Install</a>
@@ -41,12 +43,79 @@
         <label for="capture-device">Yamaha device number</label>
         <input id="capture-device" type="number" min="1" max="16" value="1" required>
         <button id="capture-start" type="button" disabled>Capture 256 presets</button>
+        <button id="capture-custom" type="button" disabled>Receive Yamaha Custom dump</button>
       </fieldset>
       <button id="capture-cancel" type="button" hidden>Cancel capture</button>
       <progress id="capture-progress" max="256" aria-label="Presets captured" hidden></progress>
       <p id="capture-status" role="status"></p>
       <p id="capture-error" role="alert"></p>
       <a id="capture-download" download="VL70m-preset-banks.syx" hidden>Save voice set (.syx)</a>
+      <button id="capture-library" type="button" hidden>Open captured presets in voice library</button>
+    </section>
+
+    <section id="voices" aria-labelledby="voices-heading">
+      <h2 id="voices-heading">Voice library</h2>
+      <p>Load a VL-70m ROM as the starting point for your build. Add voices from files or MIDI, then copy them into the slots you want.</p>
+      <div class="installer">
+        <label for="voice-rom">Base VL-70m ROM</label>
+        <input id="voice-rom" type="file" accept=".rom,.bin,.eprom">
+        <label for="voice-files">Add voice files or other ROMs</label>
+        <input id="voice-files" type="file" multiple accept=".rom,.bin,.eprom,.lib,.syx,.vlbank,.vlvoice">
+      </div>
+      <details>
+        <summary>Read voices from an FM-1 over USB MIDI</summary>
+        <div class="installer">
+          <button id="voice-midi-connect" type="button">Connect MIDI</button>
+          <label for="voice-midi-in">FM-1 MIDI input</label><select id="voice-midi-in" disabled></select>
+          <label for="voice-midi-out">FM-1 MIDI output</label><select id="voice-midi-out" disabled></select>
+          <label for="voice-midi-bank">Bank</label>
+          <select id="voice-midi-bank">
+            <option value="0">Preset 1</option><option value="1">Preset 2</option>
+            <option value="3">Bank 3</option><option value="2">Custom</option>
+          </select>
+          <label for="voice-midi-program">Program</label>
+          <input id="voice-midi-program" type="number" min="1" max="128" value="1" required>
+          <div class="player-controls">
+            <button id="voice-midi-read" type="button" disabled>Read voice</button>
+            <button id="voice-midi-bank-read" type="button" disabled>Read entire bank</button>
+            <button id="voice-midi-cancel" type="button" hidden>Cancel read</button>
+          </div>
+        </div>
+      </details>
+      <div class="voice-workspace">
+        <fieldset id="voice-source" disabled>
+          <legend>Library</legend>
+          <label for="voice-source-bank">Bank</label><select id="voice-source-bank"></select>
+          <label for="voice-source-slot">Voice</label><select id="voice-source-slot" size="8"></select>
+          <div class="player-controls">
+            <button id="voice-save" type="button">Save voice file</button>
+            <button id="voice-save-syx" type="button">Save Yamaha Custom SysEx</button>
+            <button id="voice-bank-save" type="button">Save bank file</button>
+            <button id="voice-windlist" type="button" hidden>Use as Bank 3</button>
+          </div>
+        </fieldset>
+        <fieldset id="voice-destination" disabled>
+          <legend>Firmware banks</legend>
+          <label for="voice-target-bank">Bank</label><select id="voice-target-bank"></select>
+          <label for="voice-target-slot">Slot to replace</label><select id="voice-target-slot" size="8"></select>
+          <button id="voice-copy" type="button">Copy selected voice to slot</button>
+          <button id="voice-copy-bank" type="button">Copy bank starting at slot</button>
+        </fieldset>
+      </div>
+      <details id="voice-parameters" hidden>
+        <summary>Voice and performance parameters</summary>
+        <div id="voice-fields" class="voice-fields"></div>
+      </details>
+      <details id="voice-model" hidden>
+        <summary>Physical model and breakpoints</summary>
+        <iframe id="voice-model-frame" sandbox="allow-scripts" title="VL physical model editor"></iframe>
+      </details>
+      <div class="player-controls">
+        <button id="voice-save-rom" type="button" disabled>Save edited Yamaha ROM</button>
+        <button id="voice-build" type="button" disabled>Build firmware from these banks</button>
+      </div>
+      <p id="voice-status" role="status"></p>
+      <p id="voice-error" role="alert"></p>
     </section>
 
     <section id="build" aria-labelledby="build-heading">

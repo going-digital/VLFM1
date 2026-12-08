@@ -59,7 +59,7 @@ static void fmpm_draw_home_patch(const struct fmpm_panel_view *view, int top, un
     static const char *const banks[] = {
         "BANK 1", "BANK 2", "CUSTOM",
 #if FMPM_WINDLIST_COUNT
-        "WINDLIST",
+        [FMPM_WINDLIST_BANK] = "BANK 3",
 #endif
     };
     char program[] = "PGM 000";
