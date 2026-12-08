@@ -12,7 +12,7 @@ export async function buildFromRom({ template, rom, windlist, wasm, scaffold, ma
   const midi = isMidiCapture(rom);
   if (midi) {
     if (!template) throw new Error("A MIDI bank capture needs the full-effects base package 89351DDE.");
-    if (rom.size !== CAPTURE_BYTES) throw new Error("Choose a complete raw capture of 256 VL-70m presets.");
+    if (rom.size !== CAPTURE_BYTES) throw new Error("Choose a complete MIDI voice set of 256 VL-70m presets.");
   } else if (rom.size !== 1024 * 1024) {
     throw new Error("Choose a raw 1 MiB VL-70m ROM dump.");
   }

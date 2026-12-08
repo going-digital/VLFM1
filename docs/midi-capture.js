@@ -1,5 +1,5 @@
 import layout from "./midi-bank-layout.json" with { type: "json" };
-import { CAPTURE_BYTES, isBulkReply, yamahaChecksum } from "./midi-bank.js";
+import { CAPTURE_BYTES, isBulkReply } from "./midi-bank.js";
 import { sha256hex } from "./vendor/fm1-base/fm1pkg.js";
 
 const PRESET_COUNT = 256;
@@ -67,7 +67,7 @@ async function retryTimeout(action) {
   }
 }
 
-async function recoverAndean({ device, tx, bulk, output, select, signal }) {
+async function normalizeAndean({ device, tx, bulk, output, select, signal }) {
   const read = (offset, expected) => tx([0xf0, 0x43, 0x30 | device, 0x57, 0x20, 4, offset, 0xf7],
     (data) => data.length === expected.length + 8 && data[0] === 0xf0 && data[1] === 0x43 &&
       data[2] === (0x10 | device) && data[3] === 0x57 && data[4] === 0x20 &&
@@ -77,8 +77,8 @@ async function recoverAndean({ device, tx, bulk, output, select, signal }) {
   await read(0x30, [0x6e]);
   await read(0x31, [1, 0]);
   try {
-    // Yamaha's Element setter clamps these writable fields to 00 and 01.
-    // Edit the working copy only, then recall the ROM preset in finally.
+    // Yamaha's setter produces key 0 and a 7-bit offset. The curve skips
+    // key 0 here because the last accepted breakpoint is key 84.
     output.send([0xf0, 0x43, 0x10 | device, 0x57, 0x20, 4, 0x30, 0x6e, 0xf7]);
     await wait(160, signal);
     output.send([0xf0, 0x43, 0x10 | device, 0x57, 0x20, 4, 0x31, 1, 0, 0xf7]);
@@ -87,9 +87,6 @@ async function recoverAndean({ device, tx, bulk, output, select, signal }) {
     if (await sha256hex(frame.subarray(9, -2)) !== ANDEAN_NORMALIZED) {
       throw new Error("Andean differs from the verified stock voice. A raw serial capture or ROM dump is required for this version.");
     }
-    frame[9 + 0x230] = 0xee;
-    frame[9 + 0x232] = 0x80;
-    frame[frame.length - 2] = yamahaChecksum(frame.subarray(4, -2));
     return frame;
   } finally {
     try { select(ANDEAN.bank, ANDEAN.program); } catch { /* The port may have closed. */ }
@@ -115,7 +112,7 @@ export async function captureVl70m({ input, output, channel, device, signal, pro
   const initial = await retryTimeout(() => bulk(PART));
   const capture = new Uint8Array(CAPTURE_BYTES);
   let offset = 0;
-  let repaired = false;
+  let andeanNormalized = false;
   try {
     for (let slot = 0; slot < PRESET_COUNT; slot++) {
       const bank = slot >> 7;
@@ -136,8 +133,8 @@ export async function captureVl70m({ input, output, channel, device, signal, pro
             if (error.name !== "TimeoutError" || index !== ELEMENT || bank !== ANDEAN.bank || program !== ANDEAN.program ||
                 String.fromCharCode(...frames[HEADER].subarray(9, 17)) !== ANDEAN.name) throw error;
             progress(slot, bank, program, true);
-            frames[index] = await recoverAndean({ device, tx, bulk, output, select, signal });
-            repaired = true;
+            frames[index] = await normalizeAndean({ device, tx, bulk, output, select, signal });
+            andeanNormalized = true;
           }
         }
       } catch (error) {
@@ -149,7 +146,7 @@ export async function captureVl70m({ input, output, channel, device, signal, pro
         offset += frame.length;
       }
     }
-    return { capture, repaired };
+    return { capture, andeanNormalized };
   } finally {
     if (initial[10] === 33 && initial[11] < 4 && output.state !== "disconnected") {
       try { select(initial[11], initial[12]); } catch { /* The port may have closed. */ }

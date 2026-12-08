@@ -67,16 +67,16 @@ start.addEventListener("click", async () => {
   if (downloadUrl) URL.revokeObjectURL(downloadUrl);
   download.hidden = true;
   try {
-    const { capture, repaired } = await captureVl70m({
+    const { capture, andeanNormalized } = await captureVl70m({
       input: receive,
       output: send,
       channel: Number(channel.value) - 1,
       device: Number(device.value) - 1,
       signal: session.signal,
-      progress(count, bank, program, recovering) {
+      progress(count, bank, program, normalizing) {
         progress.value = count;
-        status.textContent = recovering
-          ? "Recovering the stock Andean voice…"
+        status.textContent = normalizing
+          ? "Normalizing Andean’s unused breakpoint…"
           : `Reading Preset ${bank + 1}:${program + 1} · ${count} of 256 captured`;
       },
     });
@@ -84,7 +84,7 @@ start.addEventListener("click", async () => {
     download.href = downloadUrl;
     download.hidden = false;
     progress.value = 256;
-    status.textContent = repaired ? "All 256 presets captured, including verified stock Andean recovery."
+    status.textContent = andeanNormalized ? "All 256 presets captured. Andean’s unused breakpoint was normalized."
       : "All 256 presets captured. Save the voice set below.";
   } catch (cause) {
     status.textContent = session.signal.aborted ? "Capture cancelled." : "";

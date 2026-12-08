@@ -1,6 +1,6 @@
 # VLFM1 in the browser
 
-Open the [VLFM1 browser tools](https://going-digital.github.io/VLFM1/#build) with a VL-70m ROM or raw MIDI bank capture and `BEST-OF.LIB`. The browser builds a single FM-1 package for emulation, USB MIDI installation, or download.
+Open the [VLFM1 browser tools](https://going-digital.github.io/VLFM1/#build) with a VL-70m ROM or saved MIDI voice set and `BEST-OF.LIB`. The browser builds a single FM-1 package for emulation, USB MIDI installation, or download.
 
 ## Build from a VL-70m ROM
 
@@ -27,7 +27,7 @@ Keep the inputs to reproduce any downloaded converted image in the browser, incl
 3. Select **Capture 256 presets**. The browser verifies the Yamaha identity, checks the bank and program on every recall, and validates each reply. Capture takes several minutes. Select **Save voice set** when it finishes.
 4. Choose the saved `.syx` under **Preset and Windlist files**, add `BEST-OF.LIB` and the local full-effects base package `89351DDE`, then build.
 
-When a standard MIDI interface filters the stock Andean dump, the browser checks the corresponding parameter replies and temporarily normalizes the two affected fields in the Yamaha's working voice. It verifies the resulting Element against the stock fingerprint, restores the original bytes in the saved file, and reselects Andean to discard the temporary edits. If the fingerprint differs, capture stops and offers the ROM or raw serial route below. The browser does not store anything in the Yamaha.
+When a standard MIDI interface filters the stock Andean dump, the browser temporarily normalizes two fields in the Yamaha's working voice, checks the resulting Element against the known stock fingerprint, and saves the valid SysEx reply as received. The final breakpoint changes from key 238 to key 0. Both keys are skipped at that position in the curve, so the change preserves Andean's sound. The browser reselects Andean to discard the temporary edits. If the fingerprint differs, use a ROM dump or the raw serial route below. Use either of those inputs to preserve the exact ROM bytes.
 
 ### Capture through a raw serial bridge
 
@@ -43,7 +43,7 @@ When a standard MIDI interface filters the stock Andean dump, the browser checks
 
 The raw serial tool preserves high-bit Element bytes by reading the Yamaha's declared frame length. Use this route for modified voices with nonstandard SysEx data. The browser verifies all 256 reconstructed presets plus the 37 Windlist voices before offering the resulting package to the emulator or installer. [Yamaha List Book, MIDI bulk requests](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf#page=32)
 
-The VL-70m emulator returned 3,840 bulk frames across both stock banks. The reconstructed 1,550-byte records matched the ROM byte for byte for all 256 presets. Adding Windlist reproduced package `89351DDE` byte for byte. Andean's temporary edits and recall were verified against the emulated Yamaha firmware. A physical VL-70m capture and replacement-ROM verification remain open.
+The VL-70m emulator returned 3,840 bulk frames across both stock banks. The raw serial capture matched all 256 ROM records and reproduced package `89351DDE` with Windlist. The Web MIDI capture preserves the original records for the other 255 voices. Andean's temporary edits and recall were verified against the emulated Yamaha firmware. A physical VL-70m capture and replacement-ROM verification remain open.
 
 ## Play the firmware
 

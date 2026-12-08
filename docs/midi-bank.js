@@ -5,7 +5,7 @@ const PRESET_COUNT = 256;
 const FRAME_OVERHEAD = 11;
 export const CAPTURE_BYTES = PRESET_COUNT * layout.reduce((sum, block) => sum + FRAME_OVERHEAD + block.size, 0);
 
-export function yamahaChecksum(bytes) {
+function yamahaChecksum(bytes) {
   return -bytes.reduce((sum, byte) => sum + byte, 0) & 127;
 }
 
@@ -44,7 +44,7 @@ export function readMidiBank(bytes, tables) {
       if (!isBulkReply(block, device, { address, size })) {
         throw new Error(`Invalid dump block at Preset ${bank + 1}:${program + 1}.`);
       }
-      // Read by length so Andean's two high-bit Element bytes survive.
+      // Read by length to support original captures from a raw serial bridge.
       const payload = block.subarray(9, -2);
       if (section === "element") sections.element = payload;
       else if (section) sections[section].set(payload, offset);
