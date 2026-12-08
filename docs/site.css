@@ -45,6 +45,8 @@ code { font-family: ui-monospace, monospace; }
   border-radius: .65rem;
 }
 fieldset.installer { min-inline-size: 0; margin-inline: 0; }
+.legacy-package { margin-top: 1rem; }
+.legacy-package .installer { margin-top: .6rem; }
 .installer legend { padding-inline: .35rem; font-weight: 600; }
 .installer p { margin: 0; overflow-wrap: anywhere; }
 label { display: block; font-weight: 600; }

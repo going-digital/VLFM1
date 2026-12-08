@@ -1,0 +1,59 @@
+{
+  "templateSha256": "d1cc813ae4c1760a7247984d7378681fbba0fcceed45c61bd2f0ae951cd452c9",
+  "slots": {
+    "factory_bank": {
+      "offset": 204204,
+      "size": 360448
+    },
+    "factory_bank_size": {
+      "offset": 564652,
+      "size": 4
+    },
+    "factory_breath_curves": {
+      "offset": 570600,
+      "size": 4224
+    },
+    "factory_initial": {
+      "offset": 564656,
+      "size": 5848
+    },
+    "factory_pan_gains": {
+      "offset": 574952,
+      "size": 512
+    },
+    "factory_post": {
+      "offset": 570504,
+      "size": 96
+    },
+    "factory_send_gains": {
+      "offset": 575592,
+      "size": 512
+    },
+    "factory_tables": {
+      "offset": 576724,
+      "size": 43934
+    },
+    "factory_volume_codes": {
+      "offset": 575464,
+      "size": 128
+    },
+    "factory_wx_expand": {
+      "offset": 574824,
+      "size": 128
+    },
+    "factory_xg_voices": {
+      "offset": 576104,
+      "size": 620
+    },
+    "patch_curves": {
+      "offset": 653426,
+      "size": 414
+    },
+    "rom_pressure": {
+      "offset": 620658,
+      "size": 32768
+    }
+  },
+  "appEnd": 753664,
+  "product": "FM-1_000"
+}

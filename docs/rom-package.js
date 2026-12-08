@@ -28,9 +28,9 @@ function sfc(area) {
   for (let i = 0; i < area.length; i += 32) crypt(area.subarray(i, i + 32), SFC_KEY ^ (i >> 2));
 }
 
-export function unpackTemplate(logicalImage) {
+function flashLayout(logicalImage, flashEnd) {
   const { 0: part } = ufwEntries(logicalImage);
-  if (!part || part.len !== 0xb8000) throw new Error("Unexpected flash size for build 89351DDE.");
+  if (!part || part.len !== flashEnd) throw new Error("Unexpected application flash size.");
   const flash = logicalImage.slice(part.off, part.off + part.len);
   const area = flash.subarray(FLASH_APP);
   sfc(area);
@@ -38,18 +38,24 @@ export function unpackTemplate(logicalImage) {
   const size = view.getUint32(8, true);
   const app = view.getUint32(0x24, true);
   const room = view.getUint32(0x28, true);
-  if (app !== 0x120 || size > area.length || size < app + room || BANK_OFFSET + BANK_CAPACITY > app + room ||
-      SIZE_IMMEDIATES.some((offset, i) => view.getUint16(offset - 2, true) !== (0xffc0 + i) ||
-        view.getUint32(offset, true) !== BANK_CAPACITY)) {
-    throw new Error("Unexpected application layout for build 89351DDE.");
-  }
+  if (app !== 0x120 || size > area.length || size < app + room) throw new Error("Unexpected application layout.");
   if (view.getUint16(0, true) !== crc16(area.subarray(2, 32)) ||
       view.getUint16(2, true) !== crc16(area.subarray(32, size)) ||
       view.getUint16(0x20, true) !== crc16(area.subarray(0x22, 0x40)) ||
       view.getUint16(0x22, true) !== crc16(area.subarray(app, app + room))) {
     throw new Error("The template application failed its flash checksums.");
   }
-  return { part, flash, area, view, size, app, room, bank: area.subarray(BANK_OFFSET, BANK_OFFSET + BANK_CAPACITY) };
+  return { part, flash, area, view, size, app, room };
+}
+
+export function unpackTemplate(logicalImage) {
+  const layout = flashLayout(logicalImage, 0xb8000);
+  if (BANK_OFFSET + BANK_CAPACITY > layout.app + layout.room ||
+      SIZE_IMMEDIATES.some((offset, i) => layout.view.getUint16(offset - 2, true) !== (0xffc0 + i) ||
+        layout.view.getUint32(offset, true) !== BANK_CAPACITY)) {
+    throw new Error("Unexpected application layout for build 89351DDE.");
+  }
+  return { ...layout, bank: layout.area.subarray(BANK_OFFSET, BANK_OFFSET + BANK_CAPACITY) };
 }
 
 function updateUfw(image, template) {
@@ -73,25 +79,53 @@ export async function makePackage(base, template, bank) {
   if (bank.length > BANK_CAPACITY) throw new Error("The new preset bank exceeds this template's capacity.");
   template.bank.fill(0xff);
   template.bank.set(bank);
-  const { view, area, size, app, room } = template;
+  const { view } = template;
   for (const offset of SIZE_IMMEDIATES) view.setUint32(offset, bank.length, true);
+  return sealPackage(base.image, template, base.product);
+}
+
+export async function makeRomOnlyPackage(image, manifest, assets) {
+  if (await sha256hex(image) !== manifest.templateSha256 || manifest.product !== "FM-1_000") {
+    throw new Error("Unexpected VLFM1 ROM-only scaffold.");
+  }
+  checkUfw(image);
+  const template = flashLayout(image, manifest.appEnd);
+  if (Object.keys(manifest.slots).length !== Object.keys(assets).length) {
+    throw new Error("The scaffold asset layout is incomplete.");
+  }
+  for (const [name, bytes] of Object.entries(assets)) {
+    const slot = manifest.slots[name];
+    if (!slot || slot.offset < template.app || slot.offset + slot.size > template.app + template.room ||
+        (name === "factory_bank" ? bytes.length > slot.size : bytes.length !== slot.size)) {
+      throw new Error(`Unexpected storage for ${name} in the ROM-only scaffold.`);
+    }
+    const region = template.area.subarray(slot.offset, slot.offset + slot.size);
+    if (region.some((byte) => byte !== 0)) throw new Error(`The ${name} slot is not empty.`);
+    region.set(bytes);
+  }
+  return sealPackage(image, template, manifest.product);
+}
+
+async function sealPackage(logical, template, product) {
+  const { view, area, size, app, room } = template;
   view.setUint16(0x22, crc16(area.subarray(app, app + room)), true);
   view.setUint16(0x20, crc16(area.subarray(0x22, 0x40)), true);
   view.setUint16(2, crc16(area.subarray(32, size)), true);
   view.setUint16(0, crc16(area.subarray(2, 32)), true);
   sfc(area);
 
-  const image = base.image.slice();
+  const image = logical.slice();
   image.set(template.flash, template.part.off);
   updateUfw(image, template);
   checkUfw(image);
 
-  // Preserve the product markers from the verified template.
-  const bytes = new Uint8Array(base.bytes.slice(0));
-  for (let i = 0; i < 20; i++) bytes.set(image.subarray(47 * i, 47 * (i + 1)), 48 * i);
+  const bytes = new Uint8Array(image.length + 20);
+  for (let i = 0; i < 20; i++) {
+    bytes.set(image.subarray(47 * i, 47 * (i + 1)), 48 * i);
+    bytes[48 * i + 47] = i < product.length ? (product.charCodeAt(i) + i + 1) & 255 : 0x7d;
+  }
   bytes.set(image.subarray(20 * 47), 20 * 48);
-  const product = productOf(bytes);
-  if (product !== base.product) throw new Error("The converted package identity changed.");
+  if (productOf(bytes) !== product) throw new Error("The converted package identity changed.");
   const hash = await sha256hex(bytes);
   return { bytes: bytes.buffer, image, product, hash };
 }

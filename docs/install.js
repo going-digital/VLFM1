@@ -16,6 +16,7 @@ const romInput = get("rom");
 const windlistInput = get("windlist");
 const build = get("build-rom");
 const useBase = get("use-base");
+const clearBase = get("clear-base");
 const romProgress = get("rom-progress");
 const romStatus = get("rom-status");
 const romError = get("rom-error");
@@ -38,8 +39,10 @@ function usbPairs(access) {
 function refreshControls() {
   fileInput.disabled = busy || reading;
   get("rom-fields").disabled = busy || reading;
-  build.disabled = busy || reading || !base || !romInput.files.length || !windlistInput.files.length;
+  build.disabled = busy || reading || !romInput.files.length || !windlistInput.files.length || (fileInput.files.length > 0 && !base);
   useBase.hidden = !base || !(romInput.files.length || windlistInput.files.length);
+  clearBase.hidden = !fileInput.files.length;
+  clearBase.disabled = busy || reading;
   connect.disabled = busy || reading || !firmware || !navigator.requestMIDIAccess;
   port.disabled = busy;
   write.disabled = busy || reading || !firmware || !port.value;
@@ -118,6 +121,12 @@ useBase.addEventListener("click", () => {
   windlistInput.value = "";
   resetBuild();
 });
+clearBase.addEventListener("click", () => {
+  fileInput.value = "";
+  base = null;
+  packageError.textContent = "";
+  resetBuild();
+});
 
 build.addEventListener("click", async () => {
   if (build.disabled) return;
@@ -153,7 +162,8 @@ build.addEventListener("click", async () => {
       }
       effectWarnings.hidden = false;
     }
-    romStatus.textContent = `Ready to play or install. Verified 256 ROM presets and 37 Windlist voices (${result.order}).`;
+    const profile = base ? "Full-effects" : "ROM-only";
+    romStatus.textContent = `${profile} build ready. Verified 256 ROM presets and 37 Windlist voices (${result.order}).`;
     useFirmware(result);
   } catch (error) {
     romStatus.textContent = "";

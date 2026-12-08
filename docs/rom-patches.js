@@ -48,7 +48,7 @@ export async function loadVoices(rom, library) {
     throw new Error("Choose the original 37-voice BEST-OF.LIB from Norton Music.");
   }
   const voices = [...recordsIn(image, BANK_START, ROM_VOICES), ...recordsIn(library, 0xc00, WINDLIST_VOICES)];
-  return { voices, order, curves: curveLayout(image) };
+  return { voices, order, curves: curveLayout(image), image };
 }
 
 function curveLayout(rom) {
@@ -172,8 +172,9 @@ export function packBank(voices, originals, curves, codec, capacity, progress) {
   const index = new DataView(bank.buffer, 0, INDEX_BYTES);
   let pos = INDEX_BYTES;
   for (const [i, voice] of voices.entries()) {
-    const { record, stream: original } = originals[i];
-    const stream = sameVoice(voice, record) ? original : codec.encode(filterVoice(voice, curves, false));
+    const original = originals?.[i];
+    const stream = original && sameVoice(voice, original.record)
+      ? original.stream : codec.encode(filterVoice(voice, curves, false));
     if (pos + stream.length > capacity) {
       throw new Error(`These 293 presets exceed the ${capacity.toLocaleString()}-byte bank slot. Use a native VLFM1 build with a larger bank slot.`);
     }
@@ -194,7 +195,7 @@ export function checkPresets(voices, originals) {
   // Common bytes 65–162 are the persisted effect configuration. The pinned template
   // already covers both stock captures and the fallback paths used by its Windlist.
   const effects = (voice) => voice.subarray(65, 163).join(",");
-  const known = new Set(originals.map(({ record }) => effects(record)));
+  const known = originals && new Set(originals.map(({ record }) => effects(record)));
   const warnings = [];
   for (const [i, voice] of voices.entries()) {
     const name = text.decode(voice.subarray(0, 8)).trimEnd();
@@ -207,7 +208,7 @@ export function checkPresets(voices, originals) {
         element[0x42] > element[0x43] || element[0x43] > 127) {
       throw new Error(`${slot} ${name} has unsupported model or note range data.`);
     }
-    if (!known.has(effects(voice))) warnings.push(`${slot} ${name}`);
+    if (known && !known.has(effects(voice))) warnings.push(`${slot} ${name}`);
   }
   return warnings;
 }

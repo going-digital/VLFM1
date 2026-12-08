@@ -10,8 +10,14 @@
 #ifndef FMPM_WINDLIST_COUNT
 #define FMPM_WINDLIST_COUNT 0
 #endif
+#ifdef FMPM_PATCH_ZX0
+_Static_assert(FMPM_PATCH_GROUP_COUNT == 1 || FMPM_PATCH_GROUP_COUNT == 2 ||
+               FMPM_PATCH_GROUP_COUNT == 4 || FMPM_PATCH_GROUP_COUNT == 8,
+               "Unsupported ZX0 group size");
+#else
 _Static_assert(FMPM_PATCH_GROUP_COUNT == 4 || FMPM_PATCH_GROUP_COUNT == 8,
-               "Factory banks use groups of four or eight voices");
+               "Unsupported LZ4 group size");
+#endif
 
 enum {
     FMPM_PATCH_COUNT = 256,
@@ -20,9 +26,15 @@ enum {
     FMPM_PATCH_GROUP_BYTES = FMPM_PATCH_GROUP_COUNT * FMPM_PATCH_BYTES
 };
 
+#if FMPM_PATCH_GROUP_COUNT == 1
+typedef uint16_t fmpm_patch_group;
+#else
+typedef uint8_t fmpm_patch_group;
+#endif
+
 struct fmpm_patch_cache {
     uint8_t data[FMPM_PATCH_GROUP_BYTES];
-    uint8_t group; /* Zero when empty, otherwise the one-based group number. */
+    fmpm_patch_group group; /* Zero when empty, otherwise the one-based group number. */
 #ifdef FMPM_PATCH_ZX0
     uint8_t restored; /* Each selected record is restored in place once. */
 #endif

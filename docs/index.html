@@ -22,17 +22,11 @@
 
   <main class="wrap">
     <h1>Play or install VLFM1</h1>
-    <p class="intro">Use your VLFM1 package as-is or build a package from your VL-70m preset ROM. Play or install the same firmware.</p>
-    <div class="installer">
-      <label for="package">Base VLFM1 package <strong>89351DDE</strong> (.fwsc)</label>
-      <input id="package" type="file" accept=".fwsc" disabled>
-      <p id="package-info" class="package-info" aria-live="polite"></p>
-      <p id="package-error" role="alert"></p>
-    </div>
+    <p class="intro">Build VLFM1 from your VL-70m ROM and the Best of the Windlist library, then play or install the same firmware.</p>
 
     <section id="build" aria-labelledby="build-heading">
       <h2 id="build-heading">Build from a VL-70m ROM</h2>
-      <p>Keep both preset banks from your ROM and add the 37 Best of the Windlist voices as a third bank. Select your base package above, then your ROM dump and <a href="https://www.nortonmusic.com/BEST-OF.LIB">BEST-OF.LIB</a>. The build runs on your computer.</p>
+      <p>Select your ROM dump and <a href="https://www.nortonmusic.com/BEST-OF.LIB">BEST-OF.LIB</a>. The experimental ROM-only profile keeps both ROM banks and adds all 37 Windlist voices. It uses reconstructed startup and room reverb. Onboard demos and the capture-based effects are available with the optional full-effects base below.</p>
       <fieldset class="installer" id="rom-fields" disabled>
         <legend>ROM and Windlist files</legend>
         <label for="rom">VL-70m ROM dump (1 MiB)</label>
@@ -53,6 +47,17 @@
         </details>
         <a id="download-firmware" hidden>Download the generated .fwsc</a>
       </fieldset>
+      <details class="legacy-package">
+        <summary>Use an existing full-effects package</summary>
+        <div class="installer">
+          <label for="package">Optional VLFM1 package <strong>89351DDE</strong> (.fwsc)</label>
+          <input id="package" type="file" accept=".fwsc" disabled>
+          <p>Add this package to use its effects and demos with the ROM build. With the ROM and library fields empty, you can play or install the package directly.</p>
+          <button id="clear-base" type="button" hidden>Remove optional package</button>
+          <p id="package-error" role="alert"></p>
+        </div>
+      </details>
+      <p id="package-info" class="package-info" aria-live="polite"></p>
     </section>
 
     <section id="emulator" aria-labelledby="emulator-heading">

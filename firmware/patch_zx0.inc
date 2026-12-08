@@ -1,23 +1,25 @@
 /* Forward ZX0 v2 streams, encoded by Salvador. */
+#include "memory.h"
+
 struct patch_bits {
     const uint8_t *next, *end;
-    unsigned bits, mask;
+    unsigned bits;
     int failed;
 };
 
 static unsigned patch_bit(struct patch_bits *stream)
 {
-    if (!stream->mask) {
+    unsigned bits = stream->bits << 1;
+    /* A one below the data bits marks the end of the current byte. */
+    if (!(bits & 255)) {
         if (stream->next == stream->end) {
             stream->failed = 1;
             return 1;
         }
-        stream->bits = *stream->next++;
-        stream->mask = 128;
+        bits = ((unsigned)*stream->next++ << 1) | 1;
     }
-    unsigned bit = !!(stream->bits & stream->mask);
-    stream->mask >>= 1;
-    return bit;
+    stream->bits = bits;
+    return (bits >> 8) & 1;
 }
 
 static unsigned patch_elias(struct patch_bits *stream, unsigned control, unsigned invert)
@@ -43,8 +45,9 @@ static int patch_zx0(const uint8_t *input, const uint8_t *end, uint8_t *out, uns
             unsigned length = patch_elias(&stream, patch_bit(&stream), 0);
             if (stream.failed || length > capacity - pos || length > (size_t)(end - stream.next))
                 return 0;
-            while (length--)
-                out[pos++] = *stream.next++;
+            memcpy(out + pos, stream.next, length);
+            stream.next += length;
+            pos += length;
         }
         unsigned length;
         if (patch_bit(&stream)) {
@@ -65,9 +68,24 @@ static int patch_zx0(const uint8_t *input, const uint8_t *end, uint8_t *out, uns
         }
         if (stream.failed || distance > pos || length > capacity - pos)
             return 0;
-        while (length--) {
-            out[pos] = out[pos - distance];
-            ++pos;
+        const uint8_t *from = out + pos - distance;
+        uint8_t *to = out + pos;
+        pos += length;
+        if (distance >= length) {
+            memcpy(to, from, length);
+        } else if (distance == 1) {
+            memset(to, *from, length);
+        } else {
+            /* Forward copying preserves matches that refer to their own output. */
+            while (length >= 4) {
+                *to++ = *from++;
+                *to++ = *from++;
+                *to++ = *from++;
+                *to++ = *from++;
+                length -= 4;
+            }
+            while (length--)
+                *to++ = *from++;
         }
         literals = 0;
     }

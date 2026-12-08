@@ -73,7 +73,7 @@ static int patch_decode(const uint8_t *input, const uint8_t *end,
 #endif
 
 static const uint8_t *read_patch(const uint8_t *bank_data, size_t bank_size,
-                                 unsigned bank, unsigned program, uint8_t *scratch, uint8_t *cached_group,
+                                 unsigned bank, unsigned program, uint8_t *scratch, fmpm_patch_group *cached_group,
                                  uint8_t *restored)
 {
     unsigned slot;
@@ -116,7 +116,7 @@ static const uint8_t *read_patch(const uint8_t *bank_data, size_t bank_size,
 #endif
             return NULL;
         if (cached_group)
-            *cached_group = (uint8_t)(block + 1);
+            *cached_group = (fmpm_patch_group)(block + 1);
     }
 #ifdef FMPM_PATCH_ZX0
     unsigned mask = 1u << local;
