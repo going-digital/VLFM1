@@ -12,8 +12,19 @@ const progress = get("progress");
 const status = get("status");
 const error = get("error");
 const packageError = get("package-error");
+const romInput = get("rom");
+const windlistInput = get("windlist");
+const build = get("build-rom");
+const useBase = get("use-base");
+const romProgress = get("rom-progress");
+const romStatus = get("rom-status");
+const romError = get("rom-error");
+const download = get("download-firmware");
+const effectWarnings = get("effect-warnings");
 let midi;
 let firmware;
+let base;
+let downloadUrl;
 let busy = false;
 let reading = false;
 
@@ -26,6 +37,9 @@ function usbPairs(access) {
 
 function refreshControls() {
   fileInput.disabled = busy || reading;
+  get("rom-fields").disabled = busy || reading;
+  build.disabled = busy || reading || !base || !romInput.files.length || !windlistInput.files.length;
+  useBase.hidden = !base || !(romInput.files.length || windlistInput.files.length);
   connect.disabled = busy || reading || !firmware || !navigator.requestMIDIAccess;
   port.disabled = busy;
   write.disabled = busy || reading || !firmware || !port.value;
@@ -46,25 +60,45 @@ function refreshPorts() {
   refreshControls();
 }
 
-fileInput.addEventListener("change", async () => {
-  error.textContent = "";
-  packageError.textContent = "";
+function useFirmware(next) {
+  firmware = next;
+  setFirmware(next);
   status.textContent = "";
-  get("package-info").textContent = "";
-  firmware = null;
-  setFirmware(null);
+  error.textContent = "";
+  progress.hidden = true;
+  get("package-info").textContent = next ? `${next.name} · SHA-256 ${next.hash}` : "";
+  refreshControls();
+}
+
+function resetBuild() {
+  if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+  downloadUrl = null;
+  download.hidden = true;
+  download.removeAttribute("href");
+  effectWarnings.hidden = true;
+  get("effect-list").replaceChildren();
+  romStatus.textContent = "";
+  romError.textContent = "";
+  romProgress.hidden = true;
+  useFirmware(romInput.files.length || windlistInput.files.length ? null : base);
+}
+
+fileInput.addEventListener("change", async () => {
+  packageError.textContent = "";
+  base = null;
+  resetBuild();
   const [file] = fileInput.files;
-  if (!file) {
-    refreshControls();
-    return;
-  }
+  if (!file) return;
 
   reading = true;
   refreshControls();
   try {
-    firmware = await readFirmware(file);
-    setFirmware(firmware);
-    get("package-info").textContent = `${firmware.name} · SHA-256 ${firmware.hash}`;
+    base = await readFirmware(file);
+    if (romInput.files.length || windlistInput.files.length) {
+      get("package-info").textContent = "Base package 89351DDE verified.";
+    } else {
+      useFirmware(base);
+    }
   } catch (err) {
     packageError.textContent = err.message;
   } finally {
@@ -73,8 +107,67 @@ fileInput.addEventListener("change", async () => {
   }
 });
 
+function selectBuildInputs() {
+  resetBuild();
+  if (base && !firmware) get("package-info").textContent = "Base package 89351DDE verified.";
+}
+romInput.addEventListener("change", selectBuildInputs);
+windlistInput.addEventListener("change", selectBuildInputs);
+useBase.addEventListener("click", () => {
+  romInput.value = "";
+  windlistInput.value = "";
+  resetBuild();
+});
+
+build.addEventListener("click", async () => {
+  if (build.disabled) return;
+  resetBuild();
+  reading = true;
+  refreshControls();
+  romStatus.textContent = "Checking the ROM and Windlist files…";
+  let worker;
+  try {
+    worker = new Worker(new URL("./rom-worker.js", import.meta.url), { type: "module" });
+    const result = await new Promise((resolve, reject) => {
+      worker.onmessage = ({ data }) => {
+        if (data.error) reject(new Error(data.error));
+        else if (data.firmware) resolve(data.firmware);
+        else {
+          romProgress.hidden = false;
+          romProgress.value = data.count;
+          romStatus.textContent = `Packed ${data.count} of ${data.total} presets…`;
+        }
+      };
+      worker.onerror = () => reject(new Error("The browser ROM builder could not start."));
+      worker.postMessage({ template: fileInput.files[0], rom: romInput.files[0], windlist: windlistInput.files[0] });
+    });
+    downloadUrl = URL.createObjectURL(new Blob([result.bytes], { type: "application/octet-stream" }));
+    download.href = downloadUrl;
+    download.download = `VLFM1-ROM-Windlist-${result.hash.slice(0, 8)}.fwsc`;
+    download.hidden = false;
+    if (result.warnings.length) {
+      for (const warning of result.warnings) {
+        const entry = document.createElement("li");
+        entry.textContent = warning;
+        get("effect-list").append(entry);
+      }
+      effectWarnings.hidden = false;
+    }
+    romStatus.textContent = `Ready to play or install. Verified 256 ROM presets and 37 Windlist voices (${result.order}).`;
+    useFirmware(result);
+  } catch (error) {
+    romStatus.textContent = "";
+    romError.textContent = error.message;
+  } finally {
+    worker?.terminate();
+    romProgress.hidden = true;
+    reading = false;
+    refreshControls();
+  }
+});
+
 connect.addEventListener("click", async () => {
-  if (!firmware) return;
+  if (connect.disabled) return;
   error.textContent = "";
   try {
     const connected = await navigator.requestMIDIAccess({ sysex: true });
@@ -154,7 +247,8 @@ write.addEventListener("click", async () => {
     const resuming = /^ota-/i.test(device.model);
     if (!resuming && device.model !== "FM-1") throw new Error(`This device reports ${device.text}.`);
     const action = resuming ? "Resume the interrupted update using the same package" : "Install";
-    if (!window.confirm(`${action}?\n\n${firmware.name}\nDevice ${device.text} on ${selected.name}`)) {
+    const effects = firmware.warnings?.length ? `\n${firmware.warnings.length} presets use effect settings without a reference in the base package.` : "";
+    if (!window.confirm(`${action}?\n\n${firmware.name}${effects}\nDevice ${device.text} on ${selected.name}`)) {
       status.textContent = "Update cancelled.";
       return;
     }

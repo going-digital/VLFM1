@@ -13,6 +13,7 @@
     <div class="wrap">
       <a class="wordmark" href="./">VLFM1</a>
       <nav aria-label="On this page">
+        <a href="#build">Build from ROM</a>
         <a href="#emulator">Emulator</a>
         <a href="#install">Install</a>
       </nav>
@@ -21,13 +22,38 @@
 
   <main class="wrap">
     <h1>Play or install VLFM1</h1>
-    <p class="intro">Select your local VLFM1 build <strong>89351DDE</strong> to play it in the browser or install it on an M-VAVE FM-1.</p>
+    <p class="intro">Use your VLFM1 package as-is or build a package from your VL-70m preset ROM. Play or install the same firmware.</p>
     <div class="installer">
-      <label for="package">VLFM1 firmware file (.fwsc)</label>
+      <label for="package">Base VLFM1 package <strong>89351DDE</strong> (.fwsc)</label>
       <input id="package" type="file" accept=".fwsc" disabled>
       <p id="package-info" class="package-info" aria-live="polite"></p>
       <p id="package-error" role="alert"></p>
     </div>
+
+    <section id="build" aria-labelledby="build-heading">
+      <h2 id="build-heading">Build from a VL-70m ROM</h2>
+      <p>Keep both preset banks from your ROM and add the 37 Best of the Windlist voices as a third bank. Select your base package above, then your ROM dump and <a href="https://www.nortonmusic.com/BEST-OF.LIB">BEST-OF.LIB</a>. The build runs on your computer.</p>
+      <fieldset class="installer" id="rom-fields" disabled>
+        <legend>ROM and Windlist files</legend>
+        <label for="rom">VL-70m ROM dump (1 MiB)</label>
+        <input id="rom" type="file" accept=".rom,.bin,.eprom">
+        <label for="windlist">Best of the Windlist library</label>
+        <input id="windlist" type="file" accept=".lib">
+        <div class="player-controls">
+          <button id="build-rom" type="button" disabled>Build VLFM1 firmware</button>
+          <button id="use-base" type="button" hidden>Use base package as-is</button>
+        </div>
+        <progress id="rom-progress" max="293" aria-label="Presets packed" hidden></progress>
+        <p id="rom-status" role="status"></p>
+        <p id="rom-error" role="alert"></p>
+        <details id="effect-warnings" hidden>
+          <summary>Presets with unverified effect settings</summary>
+          <p>These presets use the firmware’s effect fallback. Their sound may differ from the VL-70m.</p>
+          <ul id="effect-list"></ul>
+        </details>
+        <a id="download-firmware" hidden>Download the generated .fwsc</a>
+      </fieldset>
+    </section>
 
     <section id="emulator" aria-labelledby="emulator-heading">
       <h2 id="emulator-heading">Play in the browser</h2>
@@ -56,7 +82,7 @@
         <p id="status" role="status"></p>
         <p id="error" role="alert"></p>
       </div>
-      <p class="footnote">Keep the USB cable connected until the FM-1 restarts. If a VLFM1 update was interrupted and the Felucca loader is still visible, select the same package to resume.</p>
+      <p class="footnote">Keep the USB cable connected until the FM-1 restarts. If a VLFM1 update was interrupted and the Felucca loader is still visible, use the same base package or rebuild from the same files to resume.</p>
     </section>
   </main>
 

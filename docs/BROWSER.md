@@ -1,6 +1,16 @@
 # VLFM1 in the browser
 
-Open the [VLFM1 browser tools](https://going-digital.github.io/VLFM1/) and select your local VLFM1 `.fwsc` file. Both tools currently accept build **89351DDE**, the 360 MHz build with both stock banks and Windlist. The site verifies the complete file against the build's SHA-256 before enabling either action. The package stays on your computer.
+Open the [VLFM1 browser tools](https://going-digital.github.io/VLFM1/) and select your local VLFM1 build **89351DDE**. You can use that package as-is or replace its preset banks from your own VL-70m ROM. The site verifies the base package's SHA-256 before enabling either action.
+
+## Build from a VL-70m ROM
+
+1. Select build **89351DDE** as the base package. It supplies the FM-1 application, updater, effects and demo data.
+2. Select your raw 1 MiB VL-70m ROM dump and the original `BEST-OF.LIB` from the Best of the Windlist page. [Norton Music](https://www.nortonmusic.com/VL70-m.html)
+3. Select **Build VLFM1 firmware**. The builder keeps both 128-voice banks in the ROM's order, then appends the 37 Windlist voices in the published order. It verifies all 293 decoded records and the package checksums. You can start the emulator, install the result, or download it.
+
+All three inputs stay in the browser. CPU-order and word-swapped dumps of the supported ROM revision both work, including images with changes inside its preset banks. The template's compressed bank slot holds 233,756 bytes. Larger banks need a native build. [Build instructions](BUILDING.md)
+
+Effect settings outside the base package's presets use the firmware's parameter-based fallback. The builder lists the affected presets. For a downloaded converted image, keep the three inputs so you can reproduce it in the browser, including when resuming an interrupted update.
 
 ## Play the firmware
 
@@ -12,10 +22,10 @@ The browser emulates the FM-1 at 240 MHz. It can exercise the panel, MIDI and au
 
 Use Chrome or Edge over HTTPS or localhost. Connect the FM-1 by USB in device mode. With the package verified, select **Connect over MIDI**, allow SysEx access, and choose the FM-1 port. Select **Install firmware** and confirm the device before writing. Leave the USB cable connected until the FM-1 restarts.
 
-If the Felucca update loader is waiting after an interrupted install, select the same approved package to resume. A unit running M-VAVE FM1 Open needs the stock recovery procedure first. [Recovery instructions](../USER_MANUAL.md#install-or-update)
+If the Felucca update loader is waiting after an interrupted install, select the same base package or build from the same inputs to resume. A unit running M-VAVE FM1 Open needs the stock recovery procedure first. [Recovery instructions](../USER_MANUAL.md#install-or-update)
 
 ## Preview and publish
 
-Run `python3 -m http.server 8000 --bind 127.0.0.1 --directory docs` from the repository root and open [the local page](http://127.0.0.1:8000/). GitHub Pages publishes the `/docs` folder of the `main` branch. When approving a new build, record its full package SHA-256 in [firmware.js](firmware.js) and update the supported build shown on the site. Only distribute packages whose bundled data has been cleared for redistribution.
+Run `python3 -m http.server 8000 --bind 127.0.0.1 --directory docs` from the repository root and open [the local page](http://127.0.0.1:8000/). GitHub Pages publishes the `/docs` folder of the `main` branch. Changing the base build requires updating its pinned package hash and verifying the application layout, bank size and checksums. [Package layout](rom-package.js)
 
-[Emulator source and license](vendor/fm1-emu/SOURCE.md) · [Installer source and license](vendor/fm1-base/SOURCE.md)
+[Emulator source and license](vendor/fm1-emu/SOURCE.md) · [Installer source and license](vendor/fm1-base/SOURCE.md) · [Compressor source and licenses](vendor/salvador/SOURCE.md)
