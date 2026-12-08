@@ -1,0 +1,45 @@
+--- a/include/plat.h
++++ b/include/plat.h
+@@ -80,8 +80,9 @@
+                                         * charger on and not full = charging; -1 not read yet. The registers are the SDK's: not yet
+                                         * measured on an FM-1. Built for an app with APP_BATTERY_RAW (below) */
+ 
+-/* lights: bright buttons and keys, and dim ones (a short pulse each scan frame; a bright bit wins); glow 0 the dim
+- * ones off, 1 low, 2 high. Bit NB in buttons / dim_buttons is PLAY's second, green LED */
++/* lights: bright buttons and keys, and dim ones (a bright bit wins); glow 0 the dim ones off, 1 low pulse, 2 high
++ * pulse, or PLAT_GLOW_MID to use the scanner's steady mid level for the dim masks. Bit NB is PLAY's green LED. */
++#define PLAT_GLOW_MID 3
+ void plat_lights(uint32_t buttons, uint32_t keys, uint32_t dim_buttons, uint32_t dim_keys, int glow);
+ #define LED_PLAY_GREEN (1u << NB)
+ /* a third level, between the glow and lit (~12 % of lit; ~8 % with glow 1): these buttons and keys, unless lit, until
+--- a/device/plat_fm1.c
++++ b/device/plat_fm1.c
+@@ -112,9 +112,10 @@
+     }
+ }
+ #endif
+-/* the dim ones: felucca-bsp's glow, a short pulse on every scan frame, in two strengths (fm1_led_dim_level) */
++/* The scanner can give the dim mask a short pulse or use its steady mid layer. */
+ void plat_lights(uint32_t buttons, uint32_t keys, uint32_t dim_buttons, uint32_t dim_keys, int glow)
+ {
++    static bool prior_mid_glow;
+ #ifndef APP_DIM_LEVELS
+     static int level = -1;
+ #endif
+@@ -168,10 +169,14 @@
+         nl[8] |= 1u << 1;
+     else if (glow > 0 && (dim_buttons & LED_PLAY_GREEN))
+         dl[8] |= 1u << 1;
++    bool mid_glow = glow == PLAT_GLOW_MID;
+     for (c = 0; c < FM1_NCOL; c++) {
+         fm1_led[c] = nl[c];
+-        fm1_led_dim[c] = dl[c];
+-    }
++        fm1_led_dim[c] = mid_glow ? 0 : dl[c];
++        if (mid_glow || prior_mid_glow)
++            fm1_led_mid[c] = mid_glow ? dl[c] : 0;
++    }
++    prior_mid_glow = mid_glow;
+     {   /* the mirror's view: PLAY lit (either LED), and bit 15 PLAY lit red; the dim ones the same way */
+         uint32_t play = 1u << B_PLAY, lit = buttons & ((1u << NB) - 1u);
+         uint32_t db = glow > 0 ? dim_buttons : 0u, dk = glow > 0 ? dim_keys : 0u;

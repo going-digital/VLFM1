@@ -1,0 +1,11 @@
+amp_assets.inc
+core/dsp/generated_pressure.inc
+core/generated_dsp_constants.inc
+delay_assets.inc
+demo_assets.inc
+drive_assets.inc
+effect_profiles.inc
+eq_assets.inc
+factory_assets.inc
+modulation_assets.inc
+reverb_assets.inc

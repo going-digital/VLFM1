@@ -1,0 +1,211 @@
+--- a/app/app.h
++++ b/app/app.h
+@@ -1,5 +1,7 @@
+ #define FMPM_USB_TEST_FULL_LEVEL 1
+ #define FMPM_NOISE_WORKER 1
++/* Keep the audio job layout in sync with the separately compiled DSP. */
++#define FMPM_Q31_NOISE 1
+ #define FMPM_TONE_OPTIMISATIONS 1
+ #define FMPM_CUSTOM_EFFECTS 1
+ #define FMPM_FACTORY_ROTARY 1
+--- a/app/core/dsp.h
++++ b/app/core/dsp.h
+@@ -58,6 +58,7 @@
+     unsigned count;
+     bool changes;
+     uint8_t preview_taps, endpoint_taps, tap_first;
++    uint8_t tap_until[4];
+     uint32_t cursor;
+     uint32_t returns[FMPM_NOISE_PREVIEW_FRAMES][4];
+     struct fmpm_noise_state state;
+--- a/app/core/dsp/autonomous_noise.inc
++++ b/app/core/dsp/autonomous_noise.inc
+@@ -90,9 +90,10 @@
+ 
+ /* The job writes its own snapshot. The tone core still performs all of
+  * the original smoothing writes, in the original order. */
+-static uint8_t stable_waveguide_taps(struct fmpm_dsp *v, unsigned count, uint8_t *endpoint)
+-{
+-    *endpoint = 0;
++static uint8_t stable_waveguide_taps(struct fmpm_dsp *v, unsigned count,
++                                     struct fmpm_noise_preview *job)
++{
++    job->endpoint_taps = 0;
+     if (v->mode == 2 || !v->blended_period_valid)
+         return 0;
+     if (!v->skip_smoothing) {
+@@ -117,29 +118,40 @@
+             }
+         }
+     }
+-    /* Both taps are outside all slots the tone core can write this batch,
+-       even when the worker starts late and the logical cursor wraps. */
+-    const uint32_t minimum = float_bits((float)count / 2048.0f);
++    /* Preview only reads samples older than this batch. At frame i the
++     * nearest read is cursor - i + advance + whole. For short delays,
++     * stop as soon as that address can reach the batch's first write. */
+     const uint32_t maximum = float_bits((float)(2045 - count) / 2048.0f);
+     const dsp_real left = dsp_state(v, STATE_PERIOD_COMPLEMENT_WEIGHT);
+     const dsp_real right = dsp_coefficient(v, PARAMETER_PERIOD_BLEND);
+     const bool only_a = left == ds(1.0f, 0.0f) && right == 0;
+     const bool only_b = left == 0 && right == ds(1.0f, 0.0f);
+-    bool delay_is_unit = dsp_constantBits(v, CONSTANT_DELAY_LENGTH) == UINT32_C(0x45000000);
++    const bool unit_delay = dsp_constantBits(v, CONSTANT_DELAY_LENGTH) == UINT32_C(0x45000000);
++    if (!unit_delay)
++        return 0;
+     uint8_t mask = 0;
+     for (unsigned i = 0; i < 4; ++i) {
+         uint32_t a = (uint32_t)dsp_stateBits(v, taps[i].period_a);
+         uint32_t b = (uint32_t)dsp_stateBits(v, taps[i].period_b);
+-        const bool a_safe = a - minimum <= maximum - minimum;
+-        const bool b_safe = b - minimum <= maximum - minimum;
+-        if (delay_is_unit &&
+-            ((only_a && a_safe && b <= UINT32_C(0x3f800000)) ||
+-             (only_b && b_safe && a <= UINT32_C(0x3f800000)))) {
+-            mask |= 1u << i;
+-            *endpoint |= 1u << i;
+-        } else if (a_safe && b_safe) {
+-            mask |= 1u << i;
+-        }
++        bool endpoint = (only_a && b <= UINT32_C(0x3f800000)) ||
++                        (only_b && a <= UINT32_C(0x3f800000));
++        uint32_t nearest;
++        if (endpoint) {
++            nearest = only_a ? a : b;
++            if (nearest > maximum)
++                continue;
++        } else {
++            if (a > maximum || b > maximum)
++                continue;
++            nearest = a < b ? a : b;
++        }
++        unsigned frames = (uint32_t)(float_from_bits(nearest) * 2048.0f) + taps[i].advance;
++        if (!frames)
++            continue;
++        job->tap_until[i] = frames < count ? frames : count;
++        mask |= 1u << i;
++        if (endpoint)
++            job->endpoint_taps |= 1u << i;
+     }
+     return mask;
+ }
+@@ -151,7 +163,7 @@
+     job->ready = 0;
+     job->count = count;
+     job->cursor = cursor;
+-    job->preview_taps = stable_waveguide_taps(v, count, &job->endpoint_taps);
++    job->preview_taps = stable_waveguide_taps(v, count, job);
+     job->tap_first = 0;
+     for (unsigned i = 0; i < sizeof noise_parameters; ++i)
+         if (!v->skip_smoothing && (v->moving_smoother_pairs & fast_smoother_pair(noise_parameters[i])))
+@@ -363,7 +375,7 @@
+             return;
+         if (job->preview_taps && i >= job->tap_first)
+             for (unsigned path = PATH_PRIMARY; path <= PATH_SCALED; ++path)
+-                if (job->preview_taps & (1u << path))
++                if ((job->preview_taps & (1u << path)) && i < job->tap_until[path])
+                     job->returns[i][path] = job->endpoint_taps & (1u << path) ?
+                         waveguide_endpoint_preview(v, path, job->cursor - i) :
+                         waveguide_blended_word(v, path, job->cursor - i, false);
+--- a/app/core/dsp/equations.inc
++++ b/app/core/dsp/equations.inc
+@@ -320,7 +320,7 @@
+     returns[PATH_SCALED] = 0;
+     for (unsigned path = PATH_PRIMARY; path <= last; ++path) {
+         const uint8_t bit = 1u << path;
+-        if (mask & bit) {
++        if ((mask & bit) && v->noise_frame < preview->tap_until[path]) {
+             uint32_t word = preview->returns[v->noise_frame][path];
+             if (!(preview->endpoint_taps & bit) ||
+                 (word != WAVEGUIDE_FALLBACK && v->bounded_waveguides)) {
+--- a/app/core/dsp/waveguide.inc
++++ b/app/core/dsp/waveguide.inc
+@@ -184,18 +184,19 @@
+             return ds(ds_hi(selected), ds_lo(selected) + 0.0f);
+     }
+ #if FMPM_TONE_OPTIMISATIONS
+-    /* A Q15 full-scale word leaves a real 2^-15 contribution. Keep
+-     * both taps, using exact scaling for the small weight. For its
+-     * complement, recover the high-word product error as (x-p)-x/32768.
+-     * In the guarded normal range both subtractions are exact because
+-     * their operands have the same sign and differ by less than 2x. */
+-    if (left == ds(0x1p-15f, 0.0f) && right == ds(0x1.fffcp-1f, 0.0f) &&
+-        waveguide_q15_normal(a) && waveguide_q15_normal(b)) {
++    /* The Q15 full-scale blend can settle one word short of its target
++     * under downward-rounded smoothing. Both residual weights are powers
++     * of two. Recover the dominant product error with two exact subtractions. */
++    const bool power_of_two_tail =
++        (left == ds(0x1p-15f, 0.0f) && right == ds(0x1.fffcp-1f, 0.0f)) ||
++        (left == ds(0x1p-14f, 0.0f) && right == ds(0x1.fff8p-1f, 0.0f));
++    if (power_of_two_tail && waveguide_q15_normal(a) && waveguide_q15_normal(b)) {
++        const float minor_weight = ds_hi(left), major_weight = ds_hi(right);
+         const float main = ds_hi(b);
+-        const float product = main * 0x1.fffcp-1f;
+-        const float error = (main - product) - main * 0x1p-15f;
+-        const dsp_real major = ds_renormalize(product, error + (ds_lo(b) * 0x1.fffcp-1f + 0.0f));
+-        const dsp_real minor = ds_renormalize(ds_hi(a) * 0x1p-15f, ds_lo(a) * 0x1p-15f + 0.0f);
++        const float product = main * major_weight;
++        const float error = (main - product) - main * minor_weight;
++        const dsp_real major = ds_renormalize(product, error + (ds_lo(b) * major_weight + 0.0f));
++        const dsp_real minor = ds_renormalize(ds_hi(a) * minor_weight, ds_lo(a) * minor_weight + 0.0f);
+         return fp_add(v, minor, major);
+     }
+ #endif
+--- a/platform/device/main_fm1.c
++++ b/platform/device/main_fm1.c
+@@ -252,7 +252,7 @@
+             consecutive_pending = 0;
+             return;
+         }
+-        if (ok && usb_live_can_queue()) {
++        if (ok && usb_live_queue_depth()) {
+             consecutive_pending = 0;
+             usb_live_start();
+             return;
+@@ -1837,7 +1837,7 @@
+         fm1_wdt_feed();
+ #if FMPM_DRY_QUEUE
+         dry_demo_pump();
+-        if (usb_live.active && usb_live.write - usb_live.read < USB_LIVE_BLOCKS)
++        if (usb_live.active && usb_live.write - usb_live.read < usb_live_queue_depth())
+             fmpm_demo_meter_defer = true;
+ #endif
+ #if FELUCCA_USB_HOST
+--- a/platform/device/usb_live_refill.h
++++ b/platform/device/usb_live_refill.h
+@@ -10,9 +10,17 @@
+ } usb_live;
+ static uint32_t usb_live_recovered;
+ 
+-static bool usb_live_can_queue(void)
++static unsigned usb_live_queue_depth(void)
+ {
+-    return uac.alt && dry_demo_can_queue(true) && !fmpm_demo.cursor && fmpm_requests.demo_action < 2;
++    if (!dry_demo_can_queue(uac.alt != 0) || fmpm_demo.cursor || fmpm_requests.demo_action >= 2)
++        return 0;
++    if (uac.alt)
++        return USB_LIVE_BLOCKS;
++
++    /* Flumpet's two-tap render needs the same reserve as USB capture.
++     * Other standalone presets use their existing one-block staging. */
++    const struct fmpm_performance *performance = &fmpm_voice.performance;
++    return performance->bank == 1 && performance->program == 21 ? USB_LIVE_BLOCKS : 0;
+ }
+ 
+ static void usb_live_start(void)
+@@ -66,12 +74,13 @@
+     if (!usb_live.active || usb_live.finishing)
+         return;
+     for (unsigned block = 0; block < USB_LIVE_BLOCKS; ++block) {
+-        if (!usb_live_can_queue()) {
++        unsigned depth = usb_live_queue_depth();
++        if (!depth) {
+             usb_live.finishing = true;
+             return;
+         }
+         unsigned write = usb_live.write;
+-        if (write - usb_live.read >= USB_LIVE_BLOCKS)
++        if (write - usb_live.read >= depth)
+             return;
+         render_block_mode(usb_live_pcm[write % USB_LIVE_BLOCKS], true);
+         usb_live_publish(write);

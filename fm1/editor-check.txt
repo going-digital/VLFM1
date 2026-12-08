@@ -1,0 +1,227 @@
+# Copy a factory voice, visit all editor modes, and persist a single shared draft.
+wait 100
+tap EDIT
+wait 30
+expect editor_phase 1
+expect custom_slots 0
+tap SEL
+wait 100
+expect editor_phase 7
+expect bank 2
+expect editor_group 0
+expect custom_slots 1
+tap SEL
+wait 30
+expect editor_phase 2
+tap ENV
+wait 30
+expect editor_group 1
+shot envelope.png
+tap LFO
+wait 30
+expect editor_group 2
+shot vibrato.png
+tap FX
+wait 30
+expect editor_phase 7
+expect editor_group 7
+tap SEL
+wait 30
+shot reverb.png
+turn SELECT 1
+turn K1 -1
+wait 50
+tap FX
+turn SELECT 3
+tap SEL
+wait 30
+expect editor_group 10
+shot distortion.png
+tap EDIT
+turn SELECT -1
+tap SEL
+wait 30
+expect editor_group 6
+shot expert.png
+tap EDIT
+turn SELECT -3
+tap SEL
+wait 30
+expect editor_group 3
+expect editor_value -12
+midi TRS 90 3C 60
+wait 35
+expect event_key 72
+turn K1 7
+wait 35
+expect editor_value -5
+expect event_key 72
+expect note 60
+midi TRS 80 3C 00
+wait 35
+key 7 down
+wait 35
+expect event_key 79
+key 7 up
+wait 30
+tap HOME
+wait 30
+expect editor_phase 8
+shot unsaved.png
+tap SEL
+wait 30
+expect editor_phase 2
+expect editor_value -5
+tap HOME
+turn SELECT 1
+tap SEL
+wait 70
+expect editor_phase 0
+midi TRS 90 3C 60
+wait 35
+expect event_key 72
+midi TRS 80 3C 00
+wait 35
+
+# SAVE from the exit prompt commits the draft. Reboot and reopen it with EDIT.
+tap EDIT
+wait 35
+turn SELECT 3
+tap SEL
+wait 30
+expect editor_value -12
+turn K1 7
+tap HOME
+tap SAVE
+wait 90
+expect editor_phase 0
+reboot
+wait 100
+turn SELECT -1
+wait 40
+expect bank 2
+tap EDIT
+wait 40
+turn SELECT 3
+tap SEL
+wait 40
+expect editor_value -5
+turn K1 1
+flash_fail 1
+tap SAVE
+wait 100
+expect custom_save 2
+expect editor_phase 2
+expect editor_value -4
+flash_fail 0
+tap HOME
+turn SELECT 1
+tap SEL
+wait 40
+expect editor_phase 0
+
+# Copy from Custom, then cancel an overwrite after the confirmation prompt.
+tap SAVE
+wait 30
+turn PRESET -1
+tap SEL
+wait 30
+expect editor_phase 1
+expect custom_slots 1
+tap HOME
+wait 30
+expect editor_phase 0
+tap SAVE
+wait 30
+tap SAVE
+wait 70
+expect custom_slots 3
+expect program 1
+expect editor_value -5
+tap HOME
+wait 30
+expect engine_failed 0
+
+# Edit an unpacked Common parameter and a model curve in the same draft.
+# Prior copies use the original Yamaha slot length.
+expect custom_extended 0
+tap ENV
+wait 30
+expect editor_group 1
+expect editor_value 0
+spin K1 13
+wait 35
+expect filter_offset 13
+tap EDIT
+spin SELECT 4
+tap SEL
+wait 35
+expect editor_group 5
+spin SELECT 23
+spin K2 1
+spin K4 1
+wait 30
+expect editor_curve_point 1
+expect editor_curve_lane 1
+spin K1 5
+spin K3 1
+wait 30
+shot curve.png
+tap EDIT
+spin SELECT -2
+tap SEL
+wait 30
+expect editor_group 3
+spin SELECT 10
+expect editor_value 77
+spin K1 1
+wait 30
+tap SAVE
+wait 100
+expect name_first 78
+expect custom_extended 2
+expect filter_offset 13
+tap HOME
+wait 30
+
+# A reboot reads both layouts and keeps overrides out of legacy voices.
+reboot
+wait 100
+expect custom_extended 2
+expect name_first 77
+expect filter_offset 0
+midi TRS B0 00 21
+midi TRS B0 20 02
+midi TRS C0 01 00
+wait 60
+expect program 1
+expect name_first 78
+expect filter_offset 13
+midi TRS C0 00 00
+wait 50
+expect program 0
+expect name_first 77
+expect filter_offset 0
+
+# A copied edited voice carries its Common values into a different slot.
+midi TRS C0 01 00
+wait 50
+tap SAVE
+tap SEL
+wait 90
+expect program 2
+expect custom_extended 6
+expect filter_offset 13
+tap FX
+spin SELECT -1
+tap SEL
+wait 30
+expect editor_group 11
+spin K1 1
+wait 45
+expect editor_fx_profile >0
+shot fx-setup.png
+tap SAVE
+wait 70
+expect custom_extended 6
+expect engine_failed 0

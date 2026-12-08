@@ -1,0 +1,3366 @@
+#include "core/synth.h"
+#include "core/control_math.h"
+#include "core/fixed.h"
+#include "btdev.h"
+
+#ifdef PLAT_HOST
+#include <string.h>
+#endif
+
+#include "factory_assets.inc"
+#if FMPM_FACTORY_REVERB
+#include "core/reverb.h"
+#if FMPM_COMPACT_REVERB_RECORDS
+#include "core/reverb_record.h"
+#endif
+#include "reverb_assets.inc"
+#endif
+struct fmpm_modulation_patch {
+    /* Symphonic shares the Chorus-block history and the upper half of its index. */
+    uint8_t chorus, phaser, returns[2], to_reverb, variation;
+};
+
+#if FMPM_FACTORY_MODULATION
+#include "core/chorus.h"
+#include "core/phaser.h"
+#if FMPM_FACTORY_SYMPHONIC
+#include "core/symphonic.h"
+
+struct fmpm_symphonic_patch {
+    uint16_t offset;
+    uint8_t clock, slow_depth, fast_depth, filter;
+};
+#endif
+
+struct fmpm_modulation_variation {
+    uint8_t row, system, gain[2], returns[2], to_reverb, to_chorus;
+#if FMPM_FACTORY_VARIATION_SYMPHONIC
+    uint8_t mid_eq;
+#endif
+};
+
+#include "modulation_assets.inc"
+#endif
+#if FMPM_FACTORY_EQ
+#include "core/insert.h"
+#include "eq_assets.inc"
+#endif
+#if FMPM_FACTORY_SOFTWARE_DRIVE
+struct fmpm_drive_patch {
+    uint16_t words[FMPM_NATIVE_INSERT_WORDS];
+    float dry, wet;
+    uint8_t meg_profile;
+};
+
+#include "drive_assets.inc"
+#endif
+#if FMPM_FACTORY_SOFTWARE_AMP
+struct fmpm_amp_patch {
+    uint16_t words[FMPM_NATIVE_INSERT_WORDS], input[FMPM_AMP_INPUT_WORDS];
+    bool system;
+    uint8_t meg_profile;
+    float dry, wet, return_gain[2], post_insert_send_gain;
+};
+
+#include "amp_assets.inc"
+#endif
+#if FMPM_FACTORY_DELAY
+#include "core/delay_lr.h"
+#if FMPM_FACTORY_STEREO_DELAY
+#include "core/delay_stereo.h"
+
+/* Exact Q9 coefficients from the shared software Echo/Cross Delay layout. */
+struct fmpm_stereo_delay_patch {
+    uint16_t read_offset[4];
+    int16_t feedback[2], damping, secondary;
+    bool echo;
+};
+#endif
+#if FMPM_FACTORY_EARLY_REF
+#include "core/early_ref.h"
+#endif
+#if FMPM_FACTORY_PITCH_CHANGE
+#include "core/pitch_change.h"
+#endif
+#if FMPM_FACTORY_AURAL_EXCITER
+#include "core/aural_exciter.h"
+#endif
+#if FMPM_FACTORY_COMPRESSOR
+#include "core/compressor.h"
+#endif
+#if FMPM_FACTORY_ROTARY
+#include "core/rotary.h"
+#endif
+#if FMPM_FACTORY_TOUCH_WAH
+#include "core/touch_wah.h"
+#endif
+#if FMPM_FACTORY_TREMOLO
+#include "core/tremolo.h"
+#endif
+#if FMPM_FACTORY_ROOM3
+#include "core/room3.h"
+#endif
+
+enum fmpm_delay_gain {
+    DELAY_DRY, DELAY_WET, DELAY_RETURN, DELAY_TO_REVERB,
+#if FMPM_FACTORY_MODULATION
+    DELAY_TO_CHORUS,
+#endif
+    DELAY_GAIN_COUNT
+};
+
+struct fmpm_delay_patch {
+#if FMPM_FACTORY_DELAY_LCR
+    uint16_t words[16];
+#else
+    uint16_t words[8];
+#endif
+    uint16_t ages[4];
+    bool system;
+#if FMPM_FACTORY_DELAY_LCR
+    bool center_tap;
+#endif
+#if FMPM_FACTORY_STEREO_DELAY
+    uint8_t stereo;
+#endif
+#if FMPM_FACTORY_EARLY_REF
+    uint8_t early_ref;
+#endif
+#if FMPM_FACTORY_REFLECTION_RETURN
+    bool reflection_return;
+#endif
+#if FMPM_FACTORY_PITCH_CHANGE
+    uint8_t pitch;
+#endif
+#if FMPM_FACTORY_AURAL_EXCITER
+    uint8_t exciter;
+#endif
+#if FMPM_FACTORY_COMPRESSOR
+    uint8_t compressor;
+#endif
+#if FMPM_FACTORY_ROTARY
+    uint8_t rotary;
+#endif
+#if FMPM_FACTORY_TOUCH_WAH
+    uint8_t touch_wah;
+#endif
+#if FMPM_FACTORY_TREMOLO
+    bool tremolo;
+#endif
+#if FMPM_FACTORY_ROOM3
+    bool room3;
+#endif
+    uint8_t gains[DELAY_GAIN_COUNT][2];
+};
+
+#include "delay_assets.inc"
+_Static_assert(sizeof(factory_delay_word_slots) == sizeof(factory_delay_patches[0].words) / sizeof(uint16_t),
+               "Packed native delay coefficients");
+#endif
+
+#if FMPM_FACTORY_REVERB || FMPM_FACTORY_EQ
+#include "effect_resolver.inc"
+#endif
+
+enum { NO_NOTE = 128, PANEL_VELOCITY = 96, PANEL_BREATH = 96, FIRST_KEY = 53 };
+enum { BREATH_CC = 2, EXPRESSION_CC = 11, BREATH_CURVE_LIMIT = 16 };
+enum { WX_STEP_FRAMES = FMPM_SAMPLE_RATE / 100, WIND_WX_EXPAND = 2 };
+/* These values are also used in the WND1 options byte. */
+enum fmpm_breath_input { FMPM_BREATH_CC2 = 0, FMPM_BREATH_CC11 = 1, FMPM_BREATH_YAMAHA = 4 };
+enum { WIND_BREATH_MASK = FMPM_BREATH_CC11 | FMPM_BREATH_YAMAHA };
+enum { MIDI_BLE_DEVICE = NPORTS, MIDI_INPUTS, ACTIVE_SENSE_MS = 300 };
+enum fmpm_page {
+    FMPM_HOME, FMPM_WIND, FMPM_PAIR, FMPM_VOICE_EDITOR,
+    FMPM_GLOBAL, FMPM_USB, FMPM_DIAGNOSTICS,
+#if FMPM_DEMO_PLAYBACK
+    FMPM_DEMOS,
+#endif
+#if FM1B_BT_AUDIO
+    FMPM_AUDIO_OUTPUT,
+#endif
+};
+enum fmpm_save_result { FMPM_SAVE_READY, FMPM_SAVE_OK, FMPM_SAVE_FAILED };
+
+enum fmpm_voice_editor_phase {
+    VOICE_EDITOR_CLOSED, VOICE_EDITOR_DESTINATION, VOICE_EDITOR_FIELDS,
+    VOICE_EDITOR_LOADING, VOICE_EDITOR_SAVING, VOICE_EDITOR_RECALLING,
+    VOICE_EDITOR_DISCARDING, VOICE_EDITOR_MENU, VOICE_EDITOR_EXIT, VOICE_EDITOR_VALIDATING,
+};
+
+static struct fmpm_voice_editor {
+    volatile uint8_t phase;
+    uint8_t source_bank, source_program, slot, group, return_phase;
+    uint16_t field;
+    uint8_t curve, curve_point, curve_lane, key, name_position, effect_profile;
+    uint8_t save_result;
+    uint16_t confirmed_revision;
+    bool copy, replace_confirmed, import_busy, changed, previewed, preview_failed;
+    bool menu_entry, exit_after_save, discard_selected, preview_pending;
+    char name[9];
+    struct fmpm_voice_overrides overrides;
+} fmpm_editor;
+
+static bool fmpm_editor_owns_slot(unsigned slot)
+{
+    return slot == fmpm_editor.slot && fmpm_editor.phase >= VOICE_EDITOR_FIELDS;
+}
+
+static void fmpm_editor_audio(void);
+
+/* WND1. The flash object's CRC and replacement are handled by the platform. */
+#define WIND_SETUP_MAGIC UINT32_C(0x31444e57)
+struct fmpm_wind_setup {
+    uint32_t magic;
+    uint8_t channel, octave, breath_curve, options;
+};
+_Static_assert(sizeof(struct fmpm_wind_setup) == 8, "Wind setup format");
+
+struct fmpm_wind_value {
+    uint16_t raw[MIDI_INPUTS];
+    uint8_t priority[MIDI_INPUTS];
+};
+
+static const struct {
+    uint8_t cc, initial;
+    bool reset_by_cc121;
+} fmpm_voice_controls[] = {
+    {1, 0, true}, {4, 127, true}, {13, 64, true}, {16, 0, false},
+};
+enum { VOICE_CONTROL_COUNT = sizeof(fmpm_voice_controls) / sizeof(fmpm_voice_controls[0]) };
+
+enum { WIND_BREATH_UNSHAPED = 128, WIND_BEND_UNSET = 16384 };
+
+struct fmpm_panel_requests {
+    int bank_step, program_step;
+    unsigned channel;
+    int octave, breath_curve;
+    uint8_t breath_input;
+    bool wx_expand;
+#if FMPM_DEMO_PLAYBACK
+    uint8_t demo_action; /* 0 unchanged, 1 stop, 2 and up song number plus two */
+#endif
+};
+
+struct fmpm_panel_view {
+    char name[9];
+    uint8_t bank, program, channel, breath, note, port;
+    bool failed, midi_seen;
+    uint32_t midi_at;
+#if FMPM_DEMO_PLAYBACK
+    bool demo_playing;
+#endif
+};
+
+static PLAT_POOL struct fmpm_synth fmpm_voice;
+enum { FMPM_BANK_STEPS = FMPM_WINDLIST_COUNT ? 12 : 6 };
+static PLAT_POOL struct fmpm_patch_cache fmpm_patch_scratch;
+static struct fmpm_custom_bulk_reader fmpm_custom_reader;
+static struct fmpm_custom_voice fmpm_custom_pending[FMPM_CUSTOM_SLOTS];
+_Static_assert(OBJ_NOBJ - OBJ_CUSTOM_FIRST == FMPM_CUSTOM_SLOTS, "Custom slot storage map");
+#ifdef PLAT_HOST
+static uint8_t fmpm_custom_records[FMPM_CUSTOM_SLOTS][FMPM_CUSTOM_EDIT_BYTES];
+#endif
+static const uint8_t *fmpm_custom_slots[FMPM_CUSTOM_SLOTS];
+static uint16_t fmpm_custom_revision[FMPM_CUSTOM_SLOTS];
+static uint8_t fmpm_custom_extended, fmpm_custom_model_options;
+static volatile uint8_t fmpm_custom_ready;
+static struct fmpm_synth_assets fmpm_assets;
+#if FMPM_FACTORY_MODULATION
+static float fmpm_chorus_history[FACTORY_CHORUS_HISTORY];
+#if !FMPM_FACTORY_DELAY
+static PLAT_POOL float fmpm_variation_history[FACTORY_VARIATION_HISTORY];
+#endif
+static union {
+    struct fmpm_chorus chorus;
+    struct fmpm_phaser phaser;
+#if FMPM_FACTORY_SYMPHONIC
+    struct fmpm_symphonic symphonic;
+#endif
+} fmpm_chorus_block;
+#if FMPM_FACTORY_SYMPHONIC
+static struct fmpm_symphonic_config fmpm_symphonic_config;
+#endif
+static union {
+    struct fmpm_chorus chorus;
+#if FMPM_FACTORY_VARIATION_SYMPHONIC
+    struct fmpm_symphonic symphonic;
+#endif
+} fmpm_variation;
+#if FMPM_FACTORY_VARIATION_SYMPHONIC
+static struct fmpm_symphonic_config fmpm_variation_symphonic_config;
+static float fmpm_variation_mid_state[2];
+#endif
+static bool fmpm_modulation_dirty;
+static const struct fmpm_modulation_patch *fmpm_modulation_patch;
+static const struct fmpm_modulation_variation *fmpm_variation_patch;
+static bool fmpm_modulation_fed;
+#endif
+#if FMPM_FACTORY_REVERB
+static PLAT_POOL struct fmpm_reverb fmpm_reverb;
+static bool fmpm_reverb_dirty;
+static bool fmpm_reverb_active;
+#endif
+#if FMPM_FACTORY_DELAY
+enum {
+#if FMPM_FACTORY_STEREO_DELAY
+    EFFECT_POOL_SAMPLES = FACTORY_EFFECT_HISTORY_SAMPLES,
+#else
+    EFFECT_POOL_LIMIT = FMPM_REVERB_SAMPLES + 10240,
+    EFFECT_POOL_SAMPLES = FACTORY_EFFECT_HISTORY_SAMPLES < EFFECT_POOL_LIMIT ?
+                          FACTORY_EFFECT_HISTORY_SAMPLES : EFFECT_POOL_LIMIT,
+#endif
+    EFFECT_TAIL_SAMPLES = FACTORY_EFFECT_HISTORY_SAMPLES - EFFECT_POOL_SAMPLES,
+};
+static PLAT_POOL float fmpm_effect_history[EFFECT_POOL_SAMPLES];
+static float fmpm_delay_tail[EFFECT_TAIL_SAMPLES ? EFFECT_TAIL_SAMPLES : 1];
+static unsigned fmpm_reverb_history_samples;
+static struct fmpm_delay_lr fmpm_delay;
+#if FMPM_FACTORY_STEREO_DELAY
+static struct fmpm_delay_stereo fmpm_stereo_delay;
+static struct fmpm_delay_stereo_config fmpm_stereo_config;
+#endif
+#if FMPM_FACTORY_EARLY_REF
+static struct fmpm_early_ref fmpm_early_ref;
+#endif
+/* A selected Variation effect is reset before it can access its state. */
+#if FMPM_FACTORY_PITCH_CHANGE || FMPM_FACTORY_AURAL_EXCITER || FMPM_FACTORY_COMPRESSOR || FMPM_FACTORY_TOUCH_WAH
+static union {
+#if FMPM_FACTORY_PITCH_CHANGE
+    struct fmpm_pitch_change pitch_change;
+#endif
+#if FMPM_FACTORY_AURAL_EXCITER
+    struct fmpm_exciter exciter;
+#endif
+#if FMPM_FACTORY_COMPRESSOR
+    struct fmpm_compressor compressor;
+#endif
+#if FMPM_FACTORY_TOUCH_WAH
+    struct fmpm_touch_wah touch_wah;
+#endif
+} fmpm_variation_state;
+#endif
+#if FMPM_FACTORY_ROTARY
+static struct fmpm_rotary fmpm_rotary;
+#endif
+#if FMPM_FACTORY_TREMOLO
+static struct fmpm_tremolo fmpm_tremolo;
+#endif
+#if FMPM_FACTORY_ROOM3
+static struct fmpm_room3 fmpm_room3;
+#endif
+static const struct fmpm_delay_patch *fmpm_delay_patch;
+static float fmpm_delay_gains[DELAY_GAIN_COUNT][2];
+static bool fmpm_delay_dirty;
+#endif
+#if FMPM_FACTORY_EQ
+static struct fmpm_insert_eq fmpm_eq;
+static struct fmpm_insert_eq fmpm_custom_variation_eq;
+#if FMPM_CUSTOM_EFFECTS
+static struct fmpm_insert_eq fmpm_stereo_eq[2];
+static bool fmpm_stereo_eq_active;
+#endif
+static bool fmpm_eq_dirty;
+static bool fmpm_eq_active, fmpm_custom_variation_eq_active;
+#endif
+#if FMPM_FACTORY_SOFTWARE_DRIVE
+static struct fmpm_insert_drive fmpm_drive;
+static bool fmpm_drive_active;
+#endif
+#if FMPM_FACTORY_SOFTWARE_AMP
+static struct fmpm_amp fmpm_amp;
+static const struct fmpm_amp_patch *fmpm_amp_patch;
+#endif
+
+/* The audio callback owns the engine. Main publishes panel requests under
+ * plat_lock and reads a separate display snapshot the same way. */
+static volatile struct fmpm_panel_requests fmpm_requests;
+static volatile struct fmpm_panel_view fmpm_display;
+static volatile bool fmpm_muted, fmpm_panic_pending;
+#if FMPM_DEMO_PLAYBACK
+struct fmpm_demo_song {
+    const char *name;
+    const uint8_t *score, *voice;
+    uint16_t events;
+};
+
+#include "demo_assets.inc"
+
+enum { DEMO_COUNT = sizeof(demo_songs) / sizeof(demo_songs[0]), DEMO_TAIL_TICKS = 125 };
+/* Score ticks are 1/96 second. At 44.1 kHz they are 3675 eighth-samples. */
+_Static_assert(FMPM_SAMPLE_RATE == 44100, "Demo score clock");
+enum { DEMO_TICK_UNITS = 3675, DEMO_FRAME_UNITS = 8 };
+static struct {
+    const uint8_t *cursor;
+    uint32_t elapsed, due;
+    uint16_t remaining;
+    uint8_t bank, program;
+} fmpm_demo;
+static const uint8_t *fmpm_demo_voices[FMPM_CUSTOM_SLOTS];
+
+/* A dropped refill still consumes hardware sample time. Keep the score
+ * clock moving even when no new tone block rendered for that interval. */
+static inline void fmpm_demo_skip_output(unsigned frames)
+{
+    if (fmpm_demo.cursor)
+        fmpm_demo.elapsed += frames * DEMO_FRAME_UNITS;
+}
+#endif
+static struct {
+    uint32_t keys, playing_keys;
+#ifdef APP_TOUCH
+    uint32_t analog_keys, sensed_keys;
+    uint8_t sensed_velocity[NKEYS];
+#endif
+    struct { uint32_t last_ms; bool armed; } active_sense[MIDI_INPUTS];
+    struct fmpm_wind_value breath_history, bend_history, hold_history;
+    struct fmpm_wind_value expression_history, pressure_history;
+    struct fmpm_wind_value voice_control_history[VOICE_CONTROL_COUNT];
+    uint8_t note_inputs[128], sounding_inputs, last_wind_input, controller_input, ble_connected;
+    uint8_t wind_breath, default_breath;
+    uint8_t raw_bend_lsb, raw_bend_msb, wx_position, wx_target;
+    unsigned wx_frames;
+    int octave, breath_curve;
+    float gain;
+    bool failed, audition_breath, wind_breath_unshaped, wx_expand;
+    uint8_t breath_input, midi_port;
+    bool midi_seen;
+    uint32_t midi_at;
+} fmpm_audio;
+static struct {
+    uint32_t buttons;
+    int octave, breath_curve;
+    unsigned channel;
+    enum fmpm_page page;
+    uint8_t global_item, wind_field;
+#if FMPM_DEMO_PLAYBACK
+    uint8_t demo_index;
+#endif
+    bool redraw, usb_toggle, wx_expand, save_pending;
+    uint8_t breath_input;
+    enum fmpm_save_result save_result;
+    enum fmpm_save_result custom_result;
+    struct fmpm_panel_view previous;
+    bool previous_activity;
+    uint32_t meter_at, audio_stats_at, audio_cpu, audio_xruns;
+    int devices, pair_event, usb_state;
+} fmpm_ui;
+
+#if FM1B_BT_AUDIO
+enum fmpm_bt_action { BT_SCAN, BT_CONNECT, BT_RECONNECT, BT_DISCONNECT, BT_TOGGLE_OUTPUT };
+static struct {
+    unsigned actions;
+    int device, state;
+    uint8_t field;
+    char name[17];
+} fmpm_bt;
+
+/* Scanning and connection requests run in app_frame, outside the input-only
+ * pass the platform uses while the audio queue is busy. */
+static void fmpm_bt_update(void)
+{
+    unsigned actions = fmpm_bt.actions;
+    fmpm_bt.actions = 0;
+    if (actions & (1u << BT_DISCONNECT)) {
+        plat_bta_on(0);
+    } else {
+        if (actions & (1u << BT_SCAN)) {
+            plat_bta_on(1);
+            plat_bta_scan(1);
+        }
+        if (actions & (1u << BT_RECONNECT)) {
+            plat_bta_on(1);
+            (void)plat_bta_reconnect(0);
+        }
+        if (actions & (1u << BT_CONNECT))
+            plat_bta_pick(fmpm_bt.device);
+        if (actions & (1u << BT_TOGGLE_OUTPUT))
+            plat_bta_output(!plat_bta_out_device());
+    }
+    if (fmpm_ui.page != FMPM_AUDIO_OUTPUT)
+        return;
+    int state = plat_bta_state();
+    char name[17] = "";
+    bool linked = state >= PLAT_BTA_PAGING && state <= PLAT_BTA_STREAMING;
+    if (linked)
+        plat_bta_known(0, name);
+    else if (!plat_bta_found(fmpm_bt.device, name)) {
+        fmpm_bt.device = 0;
+        plat_bta_found(0, name);
+    }
+    if (actions || state != fmpm_bt.state || memcmp(name, fmpm_bt.name, sizeof(name)) != 0)
+        fmpm_ui.redraw = true;
+    fmpm_bt.state = state;
+    memcpy(fmpm_bt.name, name, sizeof(name));
+}
+#endif
+
+/* Only a complete pair may be published to the main loop. A ready slot's
+ * staging bytes stay immutable during its flash write. */
+void app_custom_usb_reset(void)
+{
+    fmpm_custom_reader.receiving = false;
+    for (unsigned slot = 0; slot < FMPM_CUSTOM_SLOTS; ++slot)
+        if (!(fmpm_custom_ready & (1u << slot)))
+            fmpm_custom_pending[slot].received = 0;
+}
+
+void app_sysex_byte(uint8_t byte)
+{
+    struct fmpm_custom_block block;
+    int result = fmpm_custom_bulk_feed(&fmpm_custom_reader, byte, &block);
+    if (result < 0) {
+        app_custom_usb_reset();
+        if (byte == 0xf0)
+            fmpm_custom_reader.receiving = true;
+        return;
+    }
+    if (result == 0)
+        return;
+    uint8_t mask = (uint8_t)(1u << block.slot);
+    if ((fmpm_custom_ready & mask) || fmpm_editor_owns_slot(block.slot))
+        return;
+    struct fmpm_custom_voice *pending = &fmpm_custom_pending[block.slot];
+    result = fmpm_custom_voice_add(pending, &block);
+    if (result < 0)
+        pending->received = 0;
+    else if (result > 0)
+        fmpm_custom_ready |= mask;
+}
+
+static bool fmpm_valid_custom(const uint8_t *record)
+{
+    const uint8_t *element = record + FMPM_PATCH_BYTES - FMPM_ELEMENT_BYTES;
+    return element[0x2a0] < 4 && element[0x42] <= element[0x43] && element[0x43] < 128;
+}
+
+static const uint8_t *fmpm_load_custom_slot(unsigned slot, bool *extended, bool *has_model_options)
+{
+    unsigned object = OBJ_CUSTOM_FIRST + slot;
+    unsigned length = plat_store_size(object);
+    *extended = length == FMPM_CUSTOM_EDIT_BYTES || length == FMPM_CUSTOM_LEGACY_EDIT_BYTES;
+    *has_model_options = false;
+    if (!*extended && length != FMPM_PATCH_BYTES)
+        return NULL;
+#ifdef PLAT_HOST
+    uint8_t *data = fmpm_custom_records[slot];
+    const uint8_t *record = plat_store_load(object, data, length) == (int)length ? data : NULL;
+#else
+    const uint8_t *record = app_custom_store_view(object, length);
+#endif
+    if (!record || !fmpm_valid_custom(record))
+        return NULL;
+    *has_model_options = length == FMPM_CUSTOM_EDIT_BYTES;
+    return record;
+}
+
+static void fmpm_save_custom_voice(void)
+{
+    for (unsigned slot = 0; slot < FMPM_CUSTOM_SLOTS; ++slot) {
+        uint8_t mask = (uint8_t)(1u << slot);
+        if (!(fmpm_custom_ready & mask))
+            continue;
+        struct fmpm_custom_voice *pending = &fmpm_custom_pending[slot];
+        bool editor_save = fmpm_editor_owns_slot(slot) && fmpm_editor.phase == VOICE_EDITOR_SAVING;
+        unsigned length = FMPM_PATCH_BYTES;
+        if (editor_save) {
+            struct fmpm_voice_overrides defaults;
+            fmpm_voice_overrides_default(&defaults, &factory_tables.typed.presets);
+            if (memcmp(&defaults, &fmpm_editor.overrides, sizeof(defaults))) {
+                memcpy(pending->record + FMPM_PATCH_BYTES, &fmpm_editor.overrides, sizeof(defaults));
+                length = fmpm_editor.overrides.model_options ? FMPM_CUSTOM_EDIT_BYTES : FMPM_CUSTOM_LEGACY_EDIT_BYTES;
+            }
+        }
+        bool saved = fmpm_valid_custom(pending->record) &&
+                     plat_store_save(OBJ_CUSTOM_FIRST + slot, pending->record, length) == 0;
+        bool extended, has_model_options;
+        const uint8_t *record = saved ? fmpm_load_custom_slot(slot, &extended, &has_model_options) : NULL;
+        uint32_t lock = plat_lock();
+        if (record) {
+            fmpm_custom_slots[slot] = record;
+            fmpm_custom_extended = (fmpm_custom_extended & ~mask) | (extended ? mask : 0);
+            fmpm_custom_model_options = (fmpm_custom_model_options & ~mask) | (has_model_options ? mask : 0);
+            if (fmpm_voice.performance.custom_voices == fmpm_custom_slots) {
+                fmpm_voice.performance.custom_edit_mask = fmpm_custom_extended;
+                fmpm_voice.performance.custom_model_options_mask = fmpm_custom_model_options;
+            }
+            ++fmpm_custom_revision[slot];
+        }
+        pending->received = 0;
+        fmpm_custom_ready &= (uint8_t)~mask;
+        if (editor_save) {
+            if (record) {
+                fmpm_editor.changed = false;
+                fmpm_editor.preview_pending = false;
+            }
+            fmpm_editor.save_result = record ? FMPM_SAVE_OK : FMPM_SAVE_FAILED;
+            fmpm_editor.phase = record ? VOICE_EDITOR_RECALLING :
+                fmpm_editor.copy ? VOICE_EDITOR_DESTINATION : fmpm_editor.return_phase;
+            if (!record)
+                fmpm_editor.exit_after_save = false;
+        }
+        plat_unlock(lock);
+        fmpm_ui.custom_result = record ? FMPM_SAVE_OK : FMPM_SAVE_FAILED;
+        fmpm_ui.redraw = true;
+        break;
+    }
+}
+
+static void fmpm_publish(void)
+{
+    const struct fmpm_performance *perf = &fmpm_voice.performance;
+    struct fmpm_panel_view view = {
+        .bank = perf->bank, .program = perf->program,
+        .channel = perf->receive_channel, .breath = perf->sources[BREATH_CC], .note = perf->active_note,
+        .failed = fmpm_audio.failed, .port = fmpm_audio.midi_port,
+        .midi_seen = fmpm_audio.midi_seen, .midi_at = fmpm_audio.midi_at,
+#if FMPM_DEMO_PLAYBACK
+        .demo_playing = fmpm_demo.cursor != NULL,
+#endif
+    };
+    memcpy(view.name, perf->preset.header, 8);
+    for (unsigned i = 8; i > 0 && view.name[i - 1] == ' '; --i)
+        view.name[i - 1] = '\0';
+    fmpm_display = view;
+}
+
+static void fmpm_load_wind_setup(void)
+{
+    struct fmpm_wind_setup setup;
+    if (plat_store_size(OBJ_WIND_SETUP) != sizeof(setup) ||
+        plat_store_load(OBJ_WIND_SETUP, &setup, sizeof(setup)) != sizeof(setup) ||
+        setup.magic != WIND_SETUP_MAGIC || setup.channel > 15 || setup.octave > 4 ||
+        setup.breath_curve > 2 * BREATH_CURVE_LIMIT || setup.options > (WIND_BREATH_MASK | WIND_WX_EXPAND) ||
+        (setup.options & WIND_BREATH_MASK) == WIND_BREATH_MASK)
+        return;
+
+    fmpm_ui.channel = setup.channel;
+    fmpm_ui.octave = (int)setup.octave - 2;
+    fmpm_ui.breath_curve = (int)setup.breath_curve - BREATH_CURVE_LIMIT;
+    fmpm_ui.breath_input = setup.options & WIND_BREATH_MASK;
+    fmpm_ui.wx_expand = (setup.options & WIND_WX_EXPAND) != 0;
+}
+
+static void fmpm_save_wind_setup(void)
+{
+    const struct fmpm_wind_setup setup = {
+        .magic = WIND_SETUP_MAGIC, .channel = (uint8_t)fmpm_ui.channel,
+        .octave = (uint8_t)(fmpm_ui.octave + 2),
+        .breath_curve = (uint8_t)(fmpm_ui.breath_curve + BREATH_CURVE_LIMIT),
+        .options = fmpm_ui.breath_input | (fmpm_ui.wx_expand ? WIND_WX_EXPAND : 0),
+    };
+    if (plat_store_save(OBJ_WIND_SETUP, &setup, sizeof(setup)) == 0) {
+        fmpm_ui.save_result = FMPM_SAVE_OK;
+        app_say("Setup saved", "");
+    } else {
+        fmpm_ui.save_result = FMPM_SAVE_FAILED;
+        app_say("Save failed", "");
+    }
+    fmpm_ui.redraw = true;
+}
+
+void app_init(void)
+{
+#if FMPM_USB_TEST_FULL_LEVEL
+    plat_usb_audio_full(1);
+#endif
+#if FMPM_FACTORY_REVERB || FMPM_FACTORY_EQ
+    fmpm_effect_capture = NULL;
+    fmpm_effect_parameters_dirty = true;
+#endif
+#if FMPM_FACTORY_MODULATION
+    fmpm_modulation_dirty = true;
+#endif
+#if FMPM_FACTORY_REVERB
+    fmpm_reverb_dirty = true;
+#endif
+#if FMPM_FACTORY_DELAY
+    fmpm_delay_dirty = true;
+    fmpm_delay_patch = NULL;
+#endif
+#if FMPM_FACTORY_EQ
+    fmpm_eq_dirty = true;
+#endif
+    memset(&fmpm_audio, 0, sizeof(fmpm_audio));
+#ifdef APP_TOUCH
+    fmpm_audio.analog_keys = plat_analog_mask();
+#endif
+    fmpm_audio.last_wind_input = MIDI_INPUTS;
+    fmpm_audio.controller_input = MIDI_INPUTS;
+    memset(&fmpm_ui, 0, sizeof(fmpm_ui));
+    memset(&fmpm_editor, 0, sizeof(fmpm_editor));
+    fmpm_load_wind_setup();
+    fmpm_requests = (struct fmpm_panel_requests){
+        .channel = fmpm_ui.channel, .octave = fmpm_ui.octave,
+        .breath_curve = fmpm_ui.breath_curve, .breath_input = fmpm_ui.breath_input,
+        .wx_expand = fmpm_ui.wx_expand,
+    };
+    fmpm_audio.octave = fmpm_ui.octave;
+    fmpm_audio.breath_curve = fmpm_ui.breath_curve;
+    fmpm_audio.breath_input = fmpm_ui.breath_input;
+    fmpm_audio.wx_expand = fmpm_ui.wx_expand;
+    fmpm_audio.raw_bend_msb = fmpm_audio.wx_position = fmpm_audio.wx_target = 64;
+    fmpm_audio.wx_frames = WX_STEP_FRAMES;
+    fmpm_muted = fmpm_panic_pending = false;
+#if FMPM_DEMO_PLAYBACK
+    fmpm_demo.cursor = NULL;
+#endif
+#if FMPM_RENDER_PIPELINE
+    const struct plat_cache_ram *cache = plat_cache_ram();
+    fmpm_dsp_pressure_ram(cache->base, cache->bytes);
+#endif
+    fmpm_assets = fmpm_synth_assets(&factory_tables.typed, factory_initial, factory_post,
+                                    factory_bank, sizeof(factory_bank));
+    fmpm_audio.failed = fmpm_synth_init(&fmpm_voice, &fmpm_assets, fmpm_patch_scratch.data) != 0;
+    fmpm_performance_cache_patches(&fmpm_voice.performance, &fmpm_patch_scratch);
+    fmpm_voice.performance.xg_voices = factory_xg_voices;
+    fmpm_voice.performance.xg_voice_count = sizeof(factory_xg_voices) / sizeof(factory_xg_voices[0]);
+    fmpm_custom_ready = 0;
+    app_custom_usb_reset();
+    memset(fmpm_custom_revision, 0, sizeof(fmpm_custom_revision));
+    fmpm_custom_extended = fmpm_custom_model_options = 0;
+    for (unsigned slot = 0; slot < FMPM_CUSTOM_SLOTS; ++slot) {
+        bool extended, has_model_options;
+        fmpm_custom_slots[slot] = fmpm_load_custom_slot(slot, &extended, &has_model_options);
+        if (fmpm_custom_slots[slot] && extended)
+            fmpm_custom_extended |= (uint8_t)(1u << slot);
+        if (has_model_options)
+            fmpm_custom_model_options |= (uint8_t)(1u << slot);
+    }
+    fmpm_voice.performance.custom_voices = fmpm_custom_slots;
+    fmpm_voice.performance.custom_edit_mask = fmpm_custom_extended;
+    fmpm_voice.performance.custom_model_options_mask = fmpm_custom_model_options;
+    fmpm_voice.performance.receive_channel = (uint8_t)fmpm_ui.channel;
+    fmpm_audio.wind_breath = fmpm_audio.default_breath = fmpm_voice.performance.sources[BREATH_CC];
+#if FM1B_CPU2
+    plat_cpu2_set(1);
+#endif
+#if FM1B_BT_AUDIO && FMPM_RENDER_PIPELINE && !defined(PLAT_HOST)
+    plat_bta_job_keep(1);
+#endif
+    fmpm_publish();
+}
+
+static void fmpm_update_note_owner(void)
+{
+    unsigned active = fmpm_voice.performance.active_note;
+    if (active == NO_NOTE)
+        fmpm_audio.sounding_inputs = 0;
+    else if (fmpm_audio.note_inputs[active])
+        fmpm_audio.sounding_inputs = fmpm_audio.note_inputs[active];
+}
+
+static void fmpm_clear_note_owners(void)
+{
+    fmpm_audio.playing_keys = 0;
+    memset(fmpm_audio.note_inputs, 0, sizeof(fmpm_audio.note_inputs));
+}
+
+static void fmpm_restart_effects(void)
+{
+#if FMPM_FACTORY_REVERB || FMPM_FACTORY_EQ
+    fmpm_effect_parameters_dirty = true;
+#endif
+#if FMPM_FACTORY_MODULATION
+    fmpm_modulation_dirty = true;
+#endif
+#if FMPM_FACTORY_REVERB
+    fmpm_reverb_dirty = true;
+#endif
+#if FMPM_FACTORY_EQ
+    fmpm_eq_dirty = true;
+#endif
+#if FMPM_FACTORY_DELAY
+    fmpm_delay_dirty = true;
+#endif
+}
+
+static void fmpm_channel_message(uint8_t type, uint8_t first, uint8_t second)
+{
+    /* These controls only replace source values read by the next control tick.
+     * Keep each update in MIDI order without dispatching a synth event. */
+    struct fmpm_performance *perf = &fmpm_voice.performance;
+    if (type == 0xe0) {
+        fmpm_performance_set_bend(perf, first, second);
+        return;
+    }
+    if (type == 0xb0 && first == BREATH_CC) {
+        fmpm_performance_set_source(perf, BREATH_CC, second);
+        return;
+    }
+    if (type == 0xd0) {
+        fmpm_performance_set_source(perf, FMPM_SOURCE_CHANNEL_PRESSURE, first);
+        return;
+    }
+    enum fmpm_channel_action action = FMPM_CHANNEL_UNCHANGED;
+    if (type == 0xb0 && first >= 120)
+        action = fmpm_channel_mode_action(perf, first, second);
+    uint8_t status = type | perf->receive_channel;
+    int result = type == 0xb0 ? fmpm_synth_control_change(&fmpm_voice, first, second) :
+                               fmpm_synth_message(&fmpm_voice, status, first, second, NULL);
+    fmpm_audio.failed |= result < 0;
+    bool recalled = type == 0xc0 && result == 0;
+    if (recalled || action == FMPM_CHANNEL_SILENCE)
+        fmpm_restart_effects();
+    fmpm_update_note_owner();
+    if (recalled || action != FMPM_CHANNEL_UNCHANGED)
+        fmpm_clear_note_owners();
+}
+
+static void fmpm_receive_bend(uint8_t lsb, uint8_t msb)
+{
+    fmpm_audio.raw_bend_lsb = lsb;
+    fmpm_audio.raw_bend_msb = msb;
+    if (fmpm_audio.wx_expand)
+        fmpm_audio.wx_target = factory_wx_expand[msb];
+    else
+        fmpm_channel_message(0xe0, lsb, msb);
+}
+
+static void fmpm_reset_bend(void)
+{
+    fmpm_audio.raw_bend_lsb = 0;
+    fmpm_audio.raw_bend_msb = fmpm_audio.wx_position = fmpm_audio.wx_target = 64;
+    fmpm_channel_message(0xe0, 0, 64);
+}
+
+static void fmpm_set_wx_expand(bool enabled)
+{
+    if (fmpm_audio.wx_expand == enabled)
+        return;
+    fmpm_audio.wx_expand = enabled;
+    if (enabled) {
+        fmpm_audio.wx_position = fmpm_audio.raw_bend_msb;
+        fmpm_audio.wx_target = factory_wx_expand[fmpm_audio.raw_bend_msb];
+        fmpm_audio.wx_frames = WX_STEP_FRAMES;
+        unsigned bend = fmpm_wx_lip_bend(fmpm_audio.wx_position);
+        fmpm_channel_message(0xe0, (uint8_t)(bend & 127), (uint8_t)(bend >> 7));
+    } else {
+        fmpm_channel_message(0xe0, fmpm_audio.raw_bend_lsb, fmpm_audio.raw_bend_msb);
+    }
+}
+
+static unsigned fmpm_wx_render_count(unsigned count)
+{
+    if (!fmpm_audio.wx_expand
+#if FMPM_DEMO_PLAYBACK
+        || fmpm_demo.cursor
+#endif
+    )
+        return count;
+    if (fmpm_audio.wx_frames == 0) {
+        fmpm_audio.wx_frames = WX_STEP_FRAMES;
+        uint8_t current = fmpm_audio.wx_position;
+        if (current != fmpm_audio.wx_target) {
+            fmpm_audio.wx_position = fmpm_wx_lip_step(current, fmpm_audio.wx_target);
+            unsigned bend = fmpm_wx_lip_bend(fmpm_audio.wx_position);
+            fmpm_channel_message(0xe0, (uint8_t)(bend & 127), (uint8_t)(bend >> 7));
+        }
+    }
+    if (count > fmpm_audio.wx_frames)
+        count = fmpm_audio.wx_frames;
+    fmpm_audio.wx_frames -= count;
+    return count;
+}
+
+static uint8_t fmpm_wind_breath(void)
+{
+    uint8_t raw = fmpm_audio.wind_breath;
+    if (fmpm_audio.wind_breath_unshaped)
+        return raw;
+    return factory_breath_curves[fmpm_audio.breath_curve + BREATH_CURVE_LIMIT][raw];
+}
+
+static bool fmpm_panel_sounding(void)
+{
+    return fmpm_voice.performance.active_note != NO_NOTE && !fmpm_audio.sounding_inputs;
+}
+
+static uint8_t fmpm_panel_breath(void)
+{
+#ifdef APP_TOUCH
+    const struct fmpm_performance *perf = &fmpm_voice.performance;
+    return fmpm_velocity_breath(fmpm_part_velocity(&perf->preset, perf->velocity));
+#else
+    return PANEL_BREATH;
+#endif
+}
+
+static void fmpm_remember_wind(struct fmpm_wind_value *history, unsigned input, unsigned value)
+{
+    history->raw[input] = (uint16_t)value;
+    unsigned prior = history->priority[input];
+    if (prior == MIDI_INPUTS)
+        return;
+    /* Zero means no sample. Live ranks occupy consecutive positions ending
+     * at MIDI_INPUTS. Shift newer samples down before adding this one. */
+    for (unsigned i = 0; i < MIDI_INPUTS; ++i)
+        history->priority[i] -= history->priority[i] > prior;
+    history->priority[input] = MIDI_INPUTS;
+}
+
+static unsigned fmpm_latest_wind(const struct fmpm_wind_value *history, unsigned fallback)
+{
+    unsigned best = 0;
+    for (unsigned i = 0; i < MIDI_INPUTS; ++i) {
+        if (history->priority[i] > best) {
+            best = history->priority[i];
+            fallback = history->raw[i];
+        }
+    }
+    return fallback;
+}
+
+static void fmpm_forget_wind(void)
+{
+    memset(fmpm_audio.breath_history.priority, 0, sizeof(fmpm_audio.breath_history.priority));
+    memset(fmpm_audio.bend_history.priority, 0, sizeof(fmpm_audio.bend_history.priority));
+    memset(fmpm_audio.hold_history.priority, 0, sizeof(fmpm_audio.hold_history.priority));
+    memset(fmpm_audio.expression_history.priority, 0, sizeof(fmpm_audio.expression_history.priority));
+    memset(fmpm_audio.pressure_history.priority, 0, sizeof(fmpm_audio.pressure_history.priority));
+}
+
+static bool fmpm_drop_wind_value(struct fmpm_wind_value *history, unsigned input)
+{
+    unsigned prior = history->priority[input];
+    if (!prior)
+        return false;
+    /* Keep the surviving ranks packed so adding a source cannot age one to zero. */
+    for (unsigned i = 0; i < MIDI_INPUTS; ++i)
+        history->priority[i] += history->priority[i] != 0 && history->priority[i] < prior;
+    history->priority[input] = 0;
+    return true;
+}
+
+static void fmpm_reset_voice_controls(bool new_channel)
+{
+    for (unsigned i = 0; i < VOICE_CONTROL_COUNT; ++i) {
+        if (new_channel || fmpm_voice_controls[i].reset_by_cc121)
+            memset(fmpm_audio.voice_control_history[i].priority, 0,
+                   sizeof(fmpm_audio.voice_control_history[i].priority));
+        if (new_channel && !fmpm_voice_controls[i].reset_by_cc121)
+            fmpm_channel_message(0xb0, fmpm_voice_controls[i].cc, fmpm_voice_controls[i].initial);
+    }
+}
+
+static void fmpm_restore_voice_controls(unsigned input, bool reset)
+{
+    const struct fmpm_performance *perf = &fmpm_voice.performance;
+    for (unsigned i = 0; i < VOICE_CONTROL_COUNT; ++i) {
+        struct fmpm_wind_value *history = &fmpm_audio.voice_control_history[i];
+        bool lost = fmpm_drop_wind_value(history, input);
+        uint8_t cc = fmpm_voice_controls[i].cc;
+        if ((lost || (reset && fmpm_voice_controls[i].reset_by_cc121)) &&
+            (cc != 1 || perf->preset.part[FMPM_RECEIVE_MODULATION] != 0)) {
+            uint8_t value = (uint8_t)fmpm_latest_wind(history, fmpm_voice_controls[i].initial);
+            if (perf->sources[cc] != value)
+                fmpm_channel_message(0xb0, cc, value);
+        }
+    }
+}
+
+static void fmpm_restore_wind(bool breath, bool bend, bool panel_playing)
+{
+    if (breath) {
+        unsigned value = fmpm_latest_wind(&fmpm_audio.breath_history, fmpm_audio.default_breath);
+        fmpm_audio.wind_breath = (uint8_t)(value & 127);
+        fmpm_audio.wind_breath_unshaped = (value & WIND_BREATH_UNSHAPED) != 0;
+        if (!panel_playing)
+            fmpm_channel_message(0xb0, BREATH_CC, fmpm_wind_breath());
+    }
+    if (bend) {
+        unsigned value = fmpm_latest_wind(&fmpm_audio.bend_history, WIND_BEND_UNSET);
+        if (value == WIND_BEND_UNSET)
+            fmpm_reset_bend();
+        else
+            fmpm_receive_bend((uint8_t)(value & 127), (uint8_t)(value >> 7));
+    }
+}
+
+static void fmpm_stop_keys(void)
+{
+    if (fmpm_audio.playing_keys || fmpm_panel_sounding()) {
+        static const uint32_t all_notes[4] = {UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
+        fmpm_audio.failed |= fmpm_synth_discard_notes(&fmpm_voice, all_notes) < 0;
+        fmpm_update_note_owner();
+        fmpm_audio.playing_keys = 0;
+    }
+}
+
+static void fmpm_apply_panel_requests(void)
+{
+    struct fmpm_panel_requests req = fmpm_requests;
+    fmpm_requests.program_step = fmpm_requests.bank_step = 0;
+    struct fmpm_performance *perf = &fmpm_voice.performance;
+    if (req.channel != perf->receive_channel) {
+        fmpm_channel_message(0xb0, 120, 0);
+        fmpm_audio.last_wind_input = MIDI_INPUTS;
+        fmpm_audio.controller_input = MIDI_INPUTS;
+        perf->receive_channel = (uint8_t)req.channel;
+        fmpm_forget_wind();
+        fmpm_channel_message(0xb0, 121, 0);
+        fmpm_reset_voice_controls(true);
+        fmpm_reset_bend();
+        fmpm_audio.wind_breath = perf->sources[BREATH_CC];
+        fmpm_audio.wind_breath_unshaped = false;
+        fmpm_audio.audition_breath = false;
+        fmpm_audio.midi_seen = false;
+    }
+    if (req.octave != fmpm_audio.octave) {
+        fmpm_stop_keys();
+        fmpm_audio.octave = req.octave;
+    }
+    if (req.breath_input == FMPM_BREATH_CC11 && fmpm_audio.breath_input != FMPM_BREATH_CC11) {
+        memset(fmpm_audio.expression_history.priority, 0, sizeof(fmpm_audio.expression_history.priority));
+        fmpm_channel_message(0xb0, EXPRESSION_CC, 127);
+    }
+    fmpm_audio.breath_input = req.breath_input;
+    fmpm_set_wx_expand(req.wx_expand);
+    if (req.breath_curve != fmpm_audio.breath_curve) {
+        fmpm_audio.breath_curve = req.breath_curve;
+        if (!fmpm_audio.audition_breath)
+            fmpm_channel_message(0xb0, BREATH_CC, fmpm_wind_breath());
+    }
+    if (req.bank_step || req.program_step) {
+        uint8_t slots[FMPM_CUSTOM_SLOTS];
+        int slot_count = 0, current_slot = 0;
+        for (unsigned slot = 0; slot < FMPM_CUSTOM_SLOTS; ++slot) {
+            if (!fmpm_custom_slots[slot])
+                continue;
+            if (perf->bank == FMPM_CUSTOM_BANK && perf->program == slot)
+                current_slot = slot_count;
+            slots[slot_count++] = (uint8_t)slot;
+        }
+#if FMPM_WINDLIST_COUNT
+        const uint8_t order[] = {0, 1, FMPM_WINDLIST_BANK, FMPM_CUSTOM_BANK};
+        int banks = slot_count ? 4 : 3;
+        int current = perf->bank == FMPM_CUSTOM_BANK ? 3 :
+                      perf->bank == FMPM_WINDLIST_BANK ? 2 : perf->bank;
+        uint8_t bank = order[(current + req.bank_step + FMPM_BANK_STEPS) % banks];
+#else
+        int banks = slot_count ? 3 : 2;
+        uint8_t bank = (uint8_t)((perf->bank + req.bank_step + FMPM_BANK_STEPS) % banks);
+#endif
+        uint8_t program = (uint8_t)((perf->program + (unsigned)req.program_step) & 127u);
+#if FMPM_WINDLIST_COUNT
+        if (bank == FMPM_WINDLIST_BANK) {
+            int step = req.program_step % FMPM_WINDLIST_COUNT;
+            program = (uint8_t)((perf->program + step + FMPM_WINDLIST_COUNT) % FMPM_WINDLIST_COUNT);
+        }
+#endif
+        if (bank == FMPM_CUSTOM_BANK) {
+            int step = req.program_step % slot_count;
+            program = slots[(current_slot + step + slot_count) % slot_count];
+        }
+        if (bank == perf->bank && program == perf->program)
+            return;
+        int result = fmpm_synth_select(&fmpm_voice, bank, program, NULL);
+        if (result == 0) {
+            perf->sources[0] = 33;
+            perf->sources[32] = bank;
+            fmpm_update_note_owner();
+            fmpm_clear_note_owners();
+            fmpm_restart_effects();
+        }
+        fmpm_audio.failed |= result != 0;
+    }
+}
+
+/* Undefined MIDI status F4 carries an internal edit and its group in the CIN nibble. */
+enum { FMPM_VOICE_EDIT_STATUS = 0xf4 };
+
+#if FMPM_CUSTOM_EFFECTS
+enum { FMPM_EFFECT_EDIT_GROUP = 3, FMPM_EFFECT_EDIT_PAIR_STATUS = 0xf5 };
+static const uint8_t fmpm_effect_pairs[] = {0, 20, 41, 43, 45, 47, 49, 51, 53, 55, 57, 59, 61, 80};
+
+static uint32_t fmpm_effect_edit_packet(const uint8_t *frame, uint32_t size)
+{
+    if ((size != 9 && size != 10) || frame[0] != 0xf0 || frame[1] != 0x43 ||
+        frame[2] != 0x10 || frame[3] != 0x57 || frame[size - 1] != 0xf7 ||
+        frame[7] > 127 || (size == 10 && frame[8] > 127))
+        return 0;
+    unsigned address = frame[6], offset;
+    bool pair;
+    if (frame[4] == 2 && frame[5] == 1) {
+        if (address <= 0x0d)
+            offset = address;
+        else if (address >= 0x10 && address <= 0x15)
+            offset = address - 2;
+        else if (address >= 0x20 && address <= 0x2e)
+            offset = address - 0x20 + 20;
+        else if (address >= 0x30 && address <= 0x35)
+            offset = address - 0x30 + 35;
+        else if (address >= 0x40 && address <= 0x5b)
+            offset = address - 0x40 + 41;
+        else if (address == 0x5e || address == 0x5f)
+            offset = address - 0x40 + 41;
+        else if (address >= 0x70 && address <= 0x75)
+            offset = address - 0x70 + 74;
+        else
+            return 0;
+        pair = address == 0 || address == 0x20 || (address >= 0x40 && address <= 0x54 && !(address & 1));
+        if (address == 1 || address == 0x21 || (address >= 0x41 && address <= 0x55 && (address & 1)))
+            return 0;
+    } else if (frame[4] == 3 && frame[5] == 0) {
+        if (address <= 0x11 && address != 1)
+            offset = 80 + address;
+        else if (address >= 0x20 && address <= 0x25)
+            offset = 98 + address - 0x20;
+        else
+            return 0;
+        pair = address == 0;
+    } else {
+        return 0;
+    }
+    if ((size == 10) != pair)
+        return 0;
+    if (pair) {
+        /* CIN indexes the supported two-byte destinations. */
+        for (unsigned i = 0; i < sizeof(fmpm_effect_pairs); ++i)
+            if (offset == fmpm_effect_pairs[i])
+                return (uint32_t)frame[7] << 16 | (uint32_t)frame[8] << 24 | FMPM_EFFECT_EDIT_PAIR_STATUS << 8 | i;
+        return 0;
+    }
+    return (uint32_t)frame[7] << 24 | offset << 16 | FMPM_VOICE_EDIT_STATUS << 8 | FMPM_EFFECT_EDIT_GROUP;
+}
+#endif
+
+uint32_t app_voice_edit_packet(const uint8_t *frame, uint32_t size)
+{
+#if FMPM_CUSTOM_EFFECTS
+    uint32_t packet = fmpm_effect_edit_packet(frame, size);
+    if (packet)
+        return packet;
+#endif
+    struct fmpm_voice_edit edit;
+    if (!fmpm_voice_edit_message(frame, size, &edit))
+        return 0;
+    return (uint32_t)edit.value << 24 | (uint32_t)edit.address << 16 | FMPM_VOICE_EDIT_STATUS << 8 | edit.group;
+}
+
+static bool fmpm_apply_midi_edit(uint32_t packet, uint8_t status, uint8_t a, uint8_t b)
+{
+#if FMPM_CUSTOM_EFFECTS
+    uint8_t group = packet & 15u;
+    bool pair = status == FMPM_EFFECT_EDIT_PAIR_STATUS && group < sizeof(fmpm_effect_pairs);
+    if (pair || (status == FMPM_VOICE_EDIT_STATUS && group == FMPM_EFFECT_EDIT_GROUP)) {
+        uint8_t *effects = fmpm_voice.performance.preset.effects;
+        unsigned offset = pair ? fmpm_effect_pairs[group] : a;
+        uint8_t first = pair ? a : b;
+        if (first < 128 && b < 128 && offset < sizeof(fmpm_voice.performance.preset.effects) - pair &&
+            (effects[offset] != first || (pair && effects[offset + 1] != b))) {
+            effects[offset] = first;
+            if (pair) {
+                effects[offset + 1] = b;
+                if (offset == 80 && first == 76 && b == 0) {
+                    /* H8 reloads the distortion-slot EQ defaults when
+                     * selecting the algorithm, including in GuitHero. */
+                    static const uint8_t defaults[] = {70, 34, 60, 10, 70, 28, 46, 0, 0, 127};
+                    memcpy(effects + 82, defaults, sizeof(defaults));
+                    effects[98] = 0;
+                }
+            }
+            fmpm_effect_parameters_dirty = true;
+            /* Leave unrelated tails running. Reverb owns the start of
+             * the shared delay region, so changing it can move Variation. */
+            bool reverb_parameters = offset < 20 && offset != 12 && offset != 13;
+            bool chorus_parameters = offset >= 20 && offset < 41 && (offset < 32 || offset > 34);
+            bool variation_parameters = offset >= 41 && offset < 80 && (offset < 63 || offset > 66);
+            if (reverb_parameters || ((offset == 12 || offset == 13) && !fmpm_reverb_active)) {
+                fmpm_reverb_dirty = true;
+                fmpm_delay_dirty = true;
+                fmpm_modulation_dirty = true;
+            }
+            if (chorus_parameters || variation_parameters)
+                fmpm_modulation_dirty = true;
+            if (variation_parameters)
+                fmpm_delay_dirty = true;
+            if (variation_parameters || offset >= 80)
+                fmpm_eq_dirty = true;
+        }
+        return true;
+    }
+#endif
+    if (status == FMPM_VOICE_EDIT_STATUS) {
+        struct fmpm_voice_edit edit = {(uint8_t)(packet & 15u), a, b};
+        fmpm_synth_voice_edit(&fmpm_voice, edit);
+        return true;
+    }
+    return false;
+}
+
+static bool fmpm_midi_message_allowed(uint8_t type, uint8_t a, uint8_t b, bool expression)
+{
+    const struct fmpm_preset *preset = &fmpm_voice.performance.preset;
+    const uint8_t *part = preset->part;
+    return !(((type == 0x80 || type == 0x90) && !fmpm_midi_note_allowed(preset, a, type == 0x90 ? b : 0)) ||
+            (type == 0xb0 && (part[FMPM_RECEIVE_CC] == 0 || (a == 64 && part[FMPM_RECEIVE_HOLD] == 0))) ||
+            (type == 0xb0 && a == 1 && part[FMPM_RECEIVE_MODULATION] == 0) ||
+            (expression && part[FMPM_RECEIVE_EXPRESSION] == 0) ||
+            (type == 0xc0 && part[FMPM_RECEIVE_PROGRAM] == 0) ||
+            (type == 0xd0 && part[FMPM_RECEIVE_PRESSURE] == 0) ||
+            (type == 0xe0 && part[FMPM_RECEIVE_BEND] == 0));
+}
+
+static void fmpm_read_midi(void)
+{
+    uint32_t packet;
+    int port;
+    /* This bounds callback work while leaving surplus packets in fm1-base's queue. */
+    for (unsigned i = 0; i < 32 && !fmpm_audio.failed && plat_midi_in(&packet, &port); ++i) {
+#if FMPM_DEMO_PLAYBACK
+        if (fmpm_demo.cursor)
+            continue;
+#endif
+        uint8_t status = (uint8_t)(packet >> 8);
+        uint8_t type = status & 0xf0;
+        uint8_t a = (uint8_t)(packet >> 16), b = (uint8_t)(packet >> 24);
+        if (port < 0 || port >= NPORTS)
+            continue;
+        unsigned input = port == PORT_BLE && plat_midi_in_from() == TO_BLE_DEV ?
+                         MIDI_BLE_DEVICE : (unsigned)port;
+        if (port == PORT_BLE && !(fmpm_audio.ble_connected & (1u << input)))
+            continue;
+        if (status == 0xfe)
+            fmpm_audio.active_sense[input].armed = true;
+        uint32_t now = plat_ms();
+        if (fmpm_audio.active_sense[input].armed)
+            fmpm_audio.active_sense[input].last_ms = now;
+        if (port != PORT_BLE && fmpm_apply_midi_edit(packet, status, a, b))
+            continue;
+        if (type < 0x80 || type > 0xe0 || (status & 15) != fmpm_voice.performance.receive_channel ||
+            a > 127 || b > 127)
+            continue;
+        bool expression = type == 0xb0 && a == EXPRESSION_CC && fmpm_audio.breath_input != FMPM_BREATH_CC11;
+        if (!fmpm_midi_message_allowed(type, a, b, expression))
+            continue;
+
+        fmpm_audio.midi_port = (uint8_t)port;
+        fmpm_audio.midi_seen = true;
+        fmpm_audio.midi_at = now;
+        bool unshaped_breath = false;
+        if (expression)
+            fmpm_remember_wind(&fmpm_audio.expression_history, input, b);
+        if (type == 0xd0)
+            fmpm_remember_wind(&fmpm_audio.pressure_history, input, a);
+        if (type == 0xb0 && fmpm_audio.breath_input == FMPM_BREATH_CC11) {
+            if (a == BREATH_CC)
+                continue;
+            if (a == EXPRESSION_CC)
+                a = BREATH_CC;
+        } else if (type == 0xb0 && a == EXPRESSION_CC && fmpm_audio.breath_input == FMPM_BREATH_YAMAHA &&
+                   fmpm_expression_is_breath(&fmpm_voice.performance.preset)) {
+            /* The native CC11 handler stores expression and copies its raw value. */
+            fmpm_channel_message(0xb0, EXPRESSION_CC, b);
+            unshaped_breath = true;
+            a = BREATH_CC;
+        }
+        if (type == 0xb0 || type == 0xd0 || type == 0xe0)
+            fmpm_audio.controller_input = (uint8_t)input;
+        if (type == 0xb0 && a == BREATH_CC) {
+            fmpm_remember_wind(&fmpm_audio.breath_history, input, b | (unshaped_breath ? WIND_BREATH_UNSHAPED : 0));
+            fmpm_audio.wind_breath = b;
+            fmpm_audio.wind_breath_unshaped = unshaped_breath;
+            if (fmpm_audio.playing_keys || fmpm_panel_sounding())
+                continue;
+            fmpm_audio.audition_breath = false;
+            b = fmpm_wind_breath();
+        } else if (type == 0xb0 && a <= 16) {
+            for (unsigned control = 0; control < VOICE_CONTROL_COUNT; ++control) {
+                if (a == fmpm_voice_controls[control].cc) {
+                    fmpm_remember_wind(&fmpm_audio.voice_control_history[control], input, b);
+                    break;
+                }
+            }
+        }
+        if (type == 0x90 && b != 0) {
+            fmpm_stop_keys();
+            fmpm_audio.note_inputs[a] |= (uint8_t)(1u << input);
+            fmpm_audio.last_wind_input = (uint8_t)input;
+            if (fmpm_audio.audition_breath) {
+                fmpm_channel_message(0xb0, BREATH_CC, fmpm_wind_breath());
+                fmpm_audio.audition_breath = false;
+            }
+        } else if (type == 0x80 || type == 0x90) {
+            uint8_t other = fmpm_audio.note_inputs[a];
+            uint8_t from = (uint8_t)(1u << input);
+            fmpm_audio.note_inputs[a] = other & (uint8_t)~from;
+            if ((other & from) == 0 || fmpm_audio.note_inputs[a] != 0) {
+                fmpm_update_note_owner();
+                continue;
+            }
+        }
+        if (type == 0xe0) {
+            fmpm_remember_wind(&fmpm_audio.bend_history, input, a | ((unsigned)b << 7));
+            fmpm_receive_bend(a, b);
+        } else
+            fmpm_channel_message(type, a, b);
+        if (type == 0xb0 && a == 64) {
+            /* A pedal-up message applies to the shared MIDI channel. */
+            if (b >= 64)
+                fmpm_remember_wind(&fmpm_audio.hold_history, input, b);
+            else
+                memset(fmpm_audio.hold_history.priority, 0, sizeof(fmpm_audio.hold_history.priority));
+        }
+        if (type == 0xb0 && a == 121 && b == 0) {
+            fmpm_forget_wind();
+            fmpm_reset_voice_controls(false);
+            if (fmpm_audio.wx_expand)
+                fmpm_reset_bend();
+            else
+                fmpm_audio.raw_bend_msb = 64;
+            fmpm_audio.wind_breath = fmpm_voice.performance.sources[BREATH_CC];
+            fmpm_audio.wind_breath_unshaped = false;
+            if (fmpm_panel_sounding())
+                fmpm_channel_message(0xb0, BREATH_CC, fmpm_panel_breath());
+        }
+    }
+}
+
+#if FMPM_DEMO_PLAYBACK
+static uint32_t fmpm_panel_keys(void);
+
+static void fmpm_demo_recall(const uint8_t *const *voices, uint8_t bank, uint8_t program)
+{
+    struct fmpm_performance *perf = &fmpm_voice.performance;
+    fmpm_patch_scratch.group = 0;
+    fmpm_audio.failed = fmpm_synth_init(&fmpm_voice, &fmpm_assets, fmpm_patch_scratch.data) != 0;
+    fmpm_performance_cache_patches(perf, &fmpm_patch_scratch);
+    perf->xg_voices = factory_xg_voices;
+    perf->xg_voice_count = sizeof(factory_xg_voices) / sizeof(factory_xg_voices[0]);
+    perf->custom_voices = voices;
+    perf->custom_edit_mask = voices == fmpm_custom_slots ? fmpm_custom_extended : 0;
+    perf->custom_model_options_mask = voices == fmpm_custom_slots ? fmpm_custom_model_options : 0;
+    perf->receive_channel = (uint8_t)fmpm_requests.channel;
+    if (!fmpm_audio.failed && (bank || program))
+        fmpm_audio.failed = fmpm_synth_select(&fmpm_voice, bank, program, NULL) != 0;
+    perf->sources[0] = 33;
+    perf->sources[32] = bank;
+    fmpm_clear_note_owners();
+    fmpm_forget_wind();
+    memset(fmpm_audio.active_sense, 0, sizeof(fmpm_audio.active_sense));
+    fmpm_audio.last_wind_input = fmpm_audio.controller_input = MIDI_INPUTS;
+    fmpm_audio.wind_breath = perf->sources[BREATH_CC];
+    fmpm_audio.wind_breath_unshaped = fmpm_audio.audition_breath = false;
+    fmpm_audio.midi_seen = false;
+    fmpm_reset_bend();
+    fmpm_audio.wx_frames = WX_STEP_FRAMES;
+    fmpm_audio.keys = fmpm_panel_keys();
+    fmpm_restart_effects();
+}
+
+static void fmpm_demo_stop(void)
+{
+    if (!fmpm_demo.cursor)
+        return;
+    fmpm_demo.cursor = NULL;
+    fmpm_demo_recall(fmpm_custom_slots, fmpm_demo.bank, fmpm_demo.program);
+}
+
+static void fmpm_demo_advance(void)
+{
+    unsigned delta = 0, shift = 0;
+    uint8_t byte;
+    do {
+        byte = *fmpm_demo.cursor++;
+        delta |= (unsigned)(byte & 127) << shift;
+        shift += 7;
+    } while (byte & 128);
+    fmpm_demo.due += delta * DEMO_TICK_UNITS;
+}
+
+static void fmpm_demo_start(unsigned index)
+{
+    const struct fmpm_demo_song *song = &demo_songs[index];
+    if (!fmpm_demo.cursor) {
+        fmpm_demo.bank = fmpm_voice.performance.bank;
+        fmpm_demo.program = fmpm_voice.performance.program;
+    }
+    fmpm_demo.cursor = song->score;
+    fmpm_demo.remaining = song->events;
+    fmpm_demo.elapsed = fmpm_demo.due = 0;
+    fmpm_demo_voices[0] = song->voice;
+    fmpm_demo_recall(fmpm_demo_voices, song->voice ? FMPM_CUSTOM_BANK : 0, 0);
+    fmpm_demo_advance();
+}
+
+static void fmpm_demo_play(unsigned frames)
+{
+    for (unsigned i = 0; i < 32 && fmpm_demo.due <= fmpm_demo.elapsed; ++i) {
+        if (!fmpm_demo.remaining) {
+            fmpm_demo_stop();
+            return;
+        }
+        const uint8_t *event = fmpm_demo.cursor;
+        uint8_t type = *event++;
+        if (type == 0xf0) {
+            unsigned size = *event++;
+            uint32_t packet = app_voice_edit_packet(event, size);
+            fmpm_apply_midi_edit(packet, (uint8_t)(packet >> 8),
+                                 (uint8_t)(packet >> 16), (uint8_t)(packet >> 24));
+            event += size;
+        } else {
+            uint8_t a = type, b = 0;
+            if (type < 128) {
+                type = 0xb0;
+                b = *event++;
+            } else {
+                a = *event++;
+                if (type == 0x90 || type == 0xe0 || type == 0x81)
+                    b = *event++;
+                if (type == 0x81)
+                    type = 0x80;
+            }
+            if (fmpm_midi_message_allowed(type, a, b, type == 0xb0 && a == EXPRESSION_CC))
+                fmpm_channel_message(type, a, b);
+        }
+        fmpm_demo.cursor = event;
+        if (--fmpm_demo.remaining)
+            fmpm_demo_advance();
+        else
+            fmpm_demo.due += DEMO_TAIL_TICKS * DEMO_TICK_UNITS;
+    }
+    fmpm_demo.elapsed += frames * DEMO_FRAME_UNITS;
+}
+#endif
+
+static void fmpm_drop_input(unsigned input, bool immediate)
+{
+    uint8_t mask = (uint8_t)(1u << input);
+    unsigned active = fmpm_voice.performance.active_note;
+    uint32_t discarded[4] = {0};
+    bool other_held = false, input_held = false;
+    bool input_sounding = fmpm_audio.sounding_inputs == mask;
+    fmpm_audio.active_sense[input].armed = false;
+    for (unsigned note = 0; note < 128; ++note) {
+        uint8_t sources = fmpm_audio.note_inputs[note];
+        input_held |= (sources & mask) != 0;
+        other_held |= (sources & (uint8_t)~mask) != 0;
+        fmpm_audio.note_inputs[note] = sources & (uint8_t)~mask;
+        if (sources == mask || (note == active && input_sounding))
+            discarded[note / 32] |= UINT32_C(1) << (note % 32);
+    }
+    fmpm_audio.sounding_inputs &= (uint8_t)~mask;
+    bool controllers_expired = immediate && fmpm_audio.controller_input == input;
+    bool panel_playing = fmpm_audio.playing_keys || (!input_sounding && fmpm_panel_sounding());
+    bool lost_breath = fmpm_drop_wind_value(&fmpm_audio.breath_history, input);
+    bool lost_bend = fmpm_drop_wind_value(&fmpm_audio.bend_history, input);
+    bool lost_expression = fmpm_drop_wind_value(&fmpm_audio.expression_history, input);
+    bool lost_pressure = fmpm_drop_wind_value(&fmpm_audio.pressure_history, input);
+    struct fmpm_wind_value *hold_history = &fmpm_audio.hold_history;
+    uint8_t current_hold = fmpm_voice.performance.sources[64];
+    uint8_t hold = current_hold;
+    if (fmpm_drop_wind_value(hold_history, input))
+        hold = (uint8_t)fmpm_latest_wind(hold_history, 0);
+    bool reset = immediate && !other_held && !fmpm_audio.sounding_inputs && !panel_playing &&
+                 (input_held || input_sounding || fmpm_audio.last_wind_input == input || controllers_expired);
+    if (reset) {
+        fmpm_channel_message(0xb0, 120, 0);
+        fmpm_channel_message(0xb0, 121, 0);
+        if (hold >= 64)
+            fmpm_channel_message(0xb0, 64, hold);
+        fmpm_reset_bend();
+    }
+    if ((lost_expression || reset) && fmpm_voice.performance.preset.part[FMPM_RECEIVE_EXPRESSION] != 0)
+        fmpm_channel_message(0xb0, EXPRESSION_CC,
+                             (uint8_t)fmpm_latest_wind(&fmpm_audio.expression_history, 127));
+    if ((lost_pressure || reset) && fmpm_voice.performance.preset.part[FMPM_RECEIVE_PRESSURE] != 0)
+        fmpm_channel_message(0xd0, (uint8_t)fmpm_latest_wind(&fmpm_audio.pressure_history, 0), 0);
+    fmpm_restore_voice_controls(input, reset);
+    fmpm_restore_wind(lost_breath || reset, lost_bend || reset, panel_playing);
+    if (!reset) {
+        fmpm_audio.failed |= fmpm_synth_discard_notes(&fmpm_voice, discarded) < 0;
+        fmpm_update_note_owner();
+        if (hold != current_hold)
+            fmpm_channel_message(0xb0, 64, hold);
+    }
+    if (fmpm_audio.controller_input == input)
+        fmpm_audio.controller_input = MIDI_INPUTS;
+    if (fmpm_audio.last_wind_input == input)
+        fmpm_audio.last_wind_input = MIDI_INPUTS;
+}
+
+static void fmpm_check_active_sense(void)
+{
+    uint32_t now = plat_ms();
+    for (unsigned input = 0; input < MIDI_INPUTS; ++input) {
+        if (fmpm_audio.active_sense[input].armed && now - fmpm_audio.active_sense[input].last_ms >= ACTIVE_SENSE_MS)
+            fmpm_drop_input(input, true);
+    }
+}
+
+static void fmpm_check_ble_inputs(void)
+{
+    /* The peripheral can receive MIDI before the computer subscribes to output.
+     * Check links before draining MIDI so a queued note cannot revive a lost link. */
+    uint8_t connected = plat_ble_linked() ? 1u << PORT_BLE : 0;
+#if FM1B_BLE_CENTRAL
+    if (btdev_ready())
+        connected |= 1u << MIDI_BLE_DEVICE;
+#endif
+    uint8_t disconnected = fmpm_audio.ble_connected & (uint8_t)~connected;
+    fmpm_audio.ble_connected = connected;
+    if (disconnected & (1u << MIDI_BLE_DEVICE))
+        fmpm_drop_input(MIDI_BLE_DEVICE, false);
+    if (disconnected & (1u << PORT_BLE))
+        fmpm_drop_input(PORT_BLE, false);
+}
+
+static uint32_t fmpm_panel_keys(void)
+{
+    uint32_t keys = plat_keys();
+#ifdef APP_TOUCH
+    /* Consume velocity events in the audio callback without polling pressure. */
+    touch_ev_t event;
+    for (unsigned count = 0; count < 2 * NKEYS && touch_take(&event); ++count) {
+        uint32_t bit = 1u << event.key;
+        if (event.type == TOUCH_PRESS) {
+            fmpm_audio.sensed_keys |= bit;
+            fmpm_audio.sensed_velocity[event.key] = event.vel;
+        } else {
+            fmpm_audio.sensed_keys &= ~bit;
+            fmpm_audio.sensed_velocity[event.key] = 0;
+        }
+    }
+    keys = (keys & ~fmpm_audio.analog_keys) | fmpm_audio.sensed_keys | plat_remote_keys();
+#endif
+    return keys;
+}
+
+static void fmpm_panel_note(uint8_t note, unsigned key, bool pressed)
+{
+    uint8_t velocity = pressed ? PANEL_VELOCITY : 0;
+#ifdef APP_TOUCH
+    const bool velocity_breath = true;
+    if (pressed) {
+        uint8_t measured = (fmpm_audio.analog_keys & (1u << key)) ?
+                           fmpm_audio.sensed_velocity[key] : touch_vel_contact(key);
+        if (measured)
+            velocity = measured;
+    }
+#else
+    const bool velocity_breath = false;
+    (void)key;
+#endif
+    fmpm_audio.failed |= fmpm_synth_keyboard_note(&fmpm_voice, note, velocity, velocity_breath) < 0;
+    fmpm_update_note_owner();
+}
+
+static void fmpm_read_keys(void)
+{
+    uint32_t keys = fmpm_panel_keys();
+    uint32_t released = fmpm_audio.playing_keys & ~keys;
+    uint32_t pressed = keys & ~fmpm_audio.keys;
+    fmpm_audio.keys = keys;
+
+    /* A held external note takes priority. A panel key held during the
+     * external phrase can audition again on its next press. */
+    if (fmpm_audio.sounding_inputs || (!released && !pressed))
+        return;
+    if (!fmpm_audio.playing_keys) {
+        for (unsigned note = 0; note < 128; ++note)
+            if (fmpm_audio.note_inputs[note])
+                return;
+    }
+    for (unsigned i = 0; i < NKEYS; ++i) {
+        uint32_t bit = 1u << i;
+        uint8_t note = (uint8_t)(FIRST_KEY + (int)i + 12 * fmpm_audio.octave);
+        if (released & bit) {
+            fmpm_panel_note(note, i, false);
+            fmpm_audio.playing_keys &= ~bit;
+        }
+        if (pressed & bit) {
+            if (!fmpm_panel_sounding()) {
+#ifndef APP_TOUCH
+                fmpm_channel_message(0xb0, BREATH_CC, PANEL_BREATH);
+#endif
+                fmpm_audio.last_wind_input = MIDI_INPUTS;
+                fmpm_audio.audition_breath = true;
+            }
+            fmpm_panel_note(note, i, true);
+            fmpm_audio.playing_keys |= bit;
+        }
+    }
+}
+
+#if FMPM_FACTORY_EQ
+static bool fmpm_custom_eq(struct fmpm_insert_eq *eq, const uint8_t *effect, unsigned stride)
+{
+    uint8_t parameters[7];
+    for (unsigned i = 0; i < sizeof(parameters); ++i)
+        parameters[i] = effect[i * stride];
+    uint16_t words[FMPM_NATIVE_INSERT_WORDS];
+    if (!fmpm_native_eq_words(&native_eq_tables, parameters, words))
+        return false;
+    fmpm_insert_eq_init(eq, words);
+    return true;
+}
+
+/* Yamaha routes its mono distortion/EQ insert ahead of the effect sends. */
+static void fmpm_apply_inserts(float *mono, unsigned frames)
+{
+    const struct fmpm_performance *perf = &fmpm_voice.performance;
+    fmpm_resolve_effects(perf->preset.effects);
+    if (fmpm_eq_dirty) {
+        fmpm_eq_dirty = false;
+        fmpm_custom_variation_eq_active = false;
+#if FMPM_CUSTOM_EFFECTS
+        fmpm_stereo_eq_active = false;
+#endif
+        if (!fmpm_effect_capture) {
+            const uint8_t *effects = perf->preset.effects;
+            fmpm_eq_active = effects[80] == 76 && effects[92] == 0 &&
+                fmpm_custom_eq(&fmpm_eq, effects + 82, 1);
+            fmpm_custom_variation_eq_active = effects[41] == 76 && effects[67] == 0 && effects[68] == 0 &&
+                fmpm_custom_eq(&fmpm_custom_variation_eq, effects + 44, 2);
+#if FMPM_CUSTOM_EFFECTS
+            if (effects[41] == 77 && effects[42] == 0 && effects[68] == 0 && effects[67] <= 1) {
+                const uint8_t parameters[] = {effects[46], effects[74], effects[75], effects[76],
+                                              effects[50], effects[44], effects[48]};
+                uint16_t words[FMPM_NATIVE_CHORUS_WORDS];
+                fmpm_stereo_eq_active = fmpm_native_stereo_eq_words(&native_eq_tables, parameters, words);
+                if (fmpm_stereo_eq_active) {
+                    fmpm_chorus_eq_init(&fmpm_stereo_eq[0], words);
+                    fmpm_stereo_eq[1] = fmpm_stereo_eq[0];
+                }
+            }
+#endif
+        } else {
+            unsigned row = fmpm_effect_capture->eq;
+            fmpm_eq_active = row != 0;
+            if (fmpm_eq_active)
+                fmpm_insert_eq_init(&fmpm_eq, factory_eq_words[row - 1]);
+        }
+#if FMPM_FACTORY_SOFTWARE_DRIVE
+        unsigned drive_row = fmpm_effect_capture ? fmpm_effect_capture->drive : 0;
+        const struct fmpm_drive_patch *drive = drive_row ? &factory_drive_patches[drive_row - 1] : NULL;
+#if FMPM_CUSTOM_EFFECTS
+        if (fmpm_effect_capture == NULL) {
+            const uint8_t *effects = perf->preset.effects;
+            unsigned row = FMPM_FIND_EFFECT(effects, custom_drive_lookup);
+            if (!row)
+                row = FMPM_FIND_EFFECT(effects, custom_variation_drive_lookup);
+            drive = row ? &factory_drive_patches[row - 1] : NULL;
+        }
+#endif
+        fmpm_drive_active = drive != NULL;
+        if (drive) {
+            float direct = drive->dry;
+#if FMPM_CUSTOM_EFFECTS
+            if (fmpm_effect_capture == NULL && perf->preset.part[0x11] == 0)
+                direct = 0.0f;
+#endif
+            if (drive->meg_profile)
+                fmpm_insert_drive_init_meg(&fmpm_drive, drive->words,
+                                          &factory_drive_meg[drive->meg_profile - 1], direct, drive->wet);
+            else
+                fmpm_insert_drive_init(&fmpm_drive, drive->words, factory_drive_shape, direct, drive->wet);
+        }
+#endif
+#if FMPM_FACTORY_SOFTWARE_AMP
+        unsigned amp_row = fmpm_effect_capture ? fmpm_effect_capture->amp : 0;
+        fmpm_amp_patch = amp_row ? &factory_amp_patches[amp_row - 1] : NULL;
+#if FMPM_CUSTOM_EFFECTS
+        if (fmpm_effect_capture == NULL) {
+            unsigned row = FMPM_FIND_EFFECT(perf->preset.effects, custom_amp_lookup);
+            fmpm_amp_patch = row ? &factory_amp_patches[row - 1] : NULL;
+        }
+#endif
+        if (fmpm_amp_patch) {
+            const struct fmpm_amp_patch *preset = fmpm_amp_patch;
+            float direct = preset->dry;
+#if FMPM_CUSTOM_EFFECTS
+            if (!preset->system && fmpm_effect_capture == NULL && perf->preset.part[0x11] == 0)
+                direct = 0.0f;
+#endif
+            if (preset->meg_profile)
+                fmpm_amp_init_meg(&fmpm_amp, preset->input, preset->words,
+                                 &factory_amp_meg[preset->meg_profile - 1], direct, preset->wet);
+            else
+                fmpm_amp_init(&fmpm_amp, preset->input, preset->words, factory_amp_shape, direct, preset->wet);
+        }
+#endif
+    }
+#if FMPM_FACTORY_SOFTWARE_DRIVE
+    if (fmpm_drive_active)
+        fmpm_insert_drive_process(&fmpm_drive, frames, mono);
+#endif
+    if (fmpm_eq_active)
+        fmpm_insert_eq_process(&fmpm_eq, frames, mono);
+    if (fmpm_custom_variation_eq_active)
+        fmpm_insert_eq_process(&fmpm_custom_variation_eq, frames, mono);
+#if FMPM_FACTORY_SOFTWARE_AMP
+    if (fmpm_amp_patch && !fmpm_amp_patch->system)
+        fmpm_amp_process(&fmpm_amp, frames, mono);
+#endif
+}
+#endif
+
+static void fmpm_pan_gains(const struct fmpm_performance *perf, float gain[2])
+{
+    unsigned pan = perf->preset.part[0x0e] & 127;
+    if (pan == 0)
+        pan = perf->note_pan;
+    gain[0] = factory_pan_gains[pan];
+    gain[1] = factory_pan_gains[(128u - pan) & 127u];
+}
+
+static float fmpm_mixer_gain(unsigned code)
+{
+    if (code >= 255)
+        return 0.0f;
+    /* Every 16 attenuation steps halve a normal binary32 value. Adjust
+     * its exponent to reproduce the full table with the same rounding. */
+    union { float value; uint32_t bits; } gain = {.value = factory_mixer_fraction[code & 15]};
+    gain.bits -= (uint32_t)(code >> 4) << 23;
+    return gain.value;
+}
+
+#if FMPM_CUSTOM_EFFECTS
+static unsigned fmpm_effect_code(unsigned level, unsigned pan)
+{
+    unsigned code = factory_effect_levels[level & 127] + custom_effect_pan[pan & 127];
+    return code < 255 ? code : 255;
+}
+
+static unsigned fmpm_system_send_code(unsigned level)
+{
+    unsigned code = factory_effect_levels[level & 127] + 16u;
+    return code < 255 ? code : 255;
+}
+
+static void fmpm_variation_returns(const struct fmpm_performance *perf, float *left, float *right)
+{
+    if (fmpm_effect_capture == NULL) {
+        const uint8_t *effects = perf->preset.effects;
+        *left = fmpm_mixer_gain(fmpm_effect_code(effects[63], effects[64]));
+        *right = fmpm_mixer_gain(fmpm_effect_code(effects[63], 128u - effects[64]));
+    }
+}
+#endif
+
+static float fmpm_insert_fader(const struct fmpm_performance *perf)
+{
+    if (!fmpm_gain_after_insert(&perf->preset, 0))
+        return 1.0f;
+    unsigned code = factory_volume_codes[perf->preset.part[0x0b] & 127];
+    if (perf->preset.element[0x0a] != 0)
+        code += factory_volume_codes[perf->sources[EXPRESSION_CC] & 127];
+    return fmpm_mixer_gain(code);
+}
+
+#if FMPM_FACTORY_MODULATION
+#if FMPM_FACTORY_SYMPHONIC
+static int fmpm_select_symphonic(unsigned row, struct fmpm_symphonic *state,
+                                struct fmpm_symphonic_config *config, float *history)
+{
+    const struct fmpm_symphonic_patch *patch = &factory_symphonic_patches[row - SYMPHONIC_ROW_BASE];
+    *config = factory_symphonic_template;
+    config->increment[0] = patch->clock * 32u;
+    config->increment[1] = patch->clock * 256u;
+    const unsigned offsets[] = {0, 128, 64};
+    for (unsigned i = 0; i < 3; ++i) {
+        struct fmpm_symphonic_tap *tap = &config->taps[i];
+        tap->offset = patch->offset + offsets[i];
+        tap->rate = (float)patch->clock * 0x1p-18f;
+        tap->feedback = 1.0f - (float)patch->clock * 0x1p-17f;
+        tap->slow_depth = (float)(patch->slow_depth * 4u);
+        tap->fast_depth = (float)(patch->fast_depth * 2u);
+    }
+    for (unsigned channel = 0; channel < 2; ++channel)
+        memcpy(config->filter[channel], factory_symphonic_filters[patch->filter], sizeof(config->filter[0]));
+    return fmpm_symphonic_reset(state, config, history, FACTORY_SYMPHONIC_HISTORY);
+}
+#endif
+
+static void fmpm_select_modulation(void)
+{
+    fmpm_modulation_dirty = false;
+    fmpm_modulation_fed = false;
+    fmpm_modulation_patch = NULL;
+    fmpm_variation_patch = NULL;
+    const struct fmpm_modulation_patch *preset = fmpm_effect_capture ? &fmpm_effect_capture->modulation : NULL;
+#if FMPM_CUSTOM_EFFECTS
+    const struct fmpm_performance *perf = &fmpm_voice.performance;
+    if (fmpm_effect_capture == NULL) {
+        static struct fmpm_modulation_patch custom;
+        const uint8_t *effects = perf->preset.effects;
+        custom = (struct fmpm_modulation_patch){
+            .chorus = FMPM_FIND_EFFECT(effects, custom_chorus_lookup),
+            .phaser = FMPM_FIND_EFFECT(effects, custom_phaser_lookup),
+            .variation = FMPM_FIND_EFFECT(effects, custom_modulation_variation_lookup),
+        };
+#if FMPM_FACTORY_SYMPHONIC
+        if (effects[20] == 68)
+            custom.chorus = FMPM_FIND_EFFECT(effects, custom_symphonic_lookup);
+#endif
+        preset = &custom;
+    }
+#endif
+    if (!preset)
+        return;
+    if (preset->variation) {
+        const struct fmpm_modulation_variation *variation = &factory_modulation_variations[preset->variation - 1];
+        /* Each patch has one Variation algorithm. A modulation Variation
+         * can reuse the delay region immediately after the packed reverb. */
+#if FMPM_FACTORY_DELAY
+        _Static_assert(EFFECT_POOL_SAMPLES >= FMPM_REVERB_SAMPLES + FACTORY_VARIATION_HISTORY,
+                       "Shared Variation history");
+        float *history = fmpm_effect_history + fmpm_reverb_history_samples;
+#else
+        float *history = fmpm_variation_history;
+#endif
+#if FMPM_FACTORY_VARIATION_SYMPHONIC
+        if (variation->row >= SYMPHONIC_ROW_BASE) {
+            _Static_assert(FACTORY_VARIATION_HISTORY >= FACTORY_SYMPHONIC_HISTORY, "Shared Variation block history");
+            memset(fmpm_variation_mid_state, 0, sizeof(fmpm_variation_mid_state));
+            if (fmpm_select_symphonic(variation->row, &fmpm_variation.symphonic,
+                                     &fmpm_variation_symphonic_config, history) == 0)
+                fmpm_variation_patch = variation;
+        } else
+#endif
+        if (fmpm_chorus_reset(&fmpm_variation.chorus, &factory_chorus_configs[variation->row - 1],
+                              history, FACTORY_VARIATION_HISTORY) == 0)
+            fmpm_variation_patch = variation;
+    }
+#if FMPM_FACTORY_SYMPHONIC
+    if (preset->chorus >= SYMPHONIC_ROW_BASE) {
+        _Static_assert(FACTORY_CHORUS_HISTORY >= FACTORY_SYMPHONIC_HISTORY, "Shared Chorus block history");
+        if (fmpm_select_symphonic(preset->chorus, &fmpm_chorus_block.symphonic,
+                                 &fmpm_symphonic_config, fmpm_chorus_history) != 0)
+            return;
+    } else
+#endif
+    if (preset->chorus) {
+        if (fmpm_chorus_reset(&fmpm_chorus_block.chorus, &factory_chorus_configs[preset->chorus - 1],
+                              fmpm_chorus_history, FACTORY_CHORUS_HISTORY) != 0)
+            return;
+#if FMPM_CUSTOM_EFFECTS
+        if (fmpm_effect_capture == NULL)
+            fmpm_chorus_block.chorus.config.phase_increment = perf->preset.effects[22] * 32u;
+#endif
+    } else if (preset->phaser) {
+        memset(&fmpm_chorus_block.phaser, 0, sizeof(fmpm_chorus_block.phaser));
+    } else {
+        return;
+    }
+    fmpm_modulation_patch = preset;
+}
+
+/* Feed the Chorus block from the part's mono send and the stereo Variation bus.
+ * Keep processing a fed instance when its input send drops so its tail can decay. */
+static bool fmpm_render_modulation(const struct fmpm_performance *perf, const float *mono,
+                                   const float *variation, const float *cross, float fader,
+                                   float *wet, unsigned frames)
+{
+    const struct fmpm_modulation_patch *preset = fmpm_modulation_patch;
+    if (!preset)
+        return false;
+    float part_send = fmpm_gain_after_insert(&perf->preset, 0) ? 0.0f :
+        (float)factory_send_gains[perf->preset.part[0x12] & 127][0] * (0.5f / 32768.0f) * fader;
+    float right_send = part_send;
+#if FMPM_CUSTOM_EFFECTS && FMPM_FACTORY_EQ
+    bool mono_variation = fmpm_custom_variation_eq_active;
+#if FMPM_FACTORY_SOFTWARE_AMP
+    mono_variation |= fmpm_amp_patch && !fmpm_amp_patch->system && fmpm_effect_capture == NULL;
+#endif
+    if (mono_variation) {
+        float pan[2];
+        fmpm_pan_gains(perf, pan);
+        part_send = 0.0f;
+        right_send = 0.5f * fader * pan[1] * fmpm_mixer_gain(factory_effect_levels[perf->preset.part[0x12] & 127]);
+    }
+#endif
+    float route_left = cross ? cross[0] : 0.0f;
+    float route_right = cross ? cross[1] : 0.0f;
+    fmpm_modulation_fed |= part_send != 0 || right_send != 0 || route_left != 0 || route_right != 0;
+    if (!fmpm_modulation_fed)
+        return false;
+    if (route_left != 0 || route_right != 0) {
+        for (unsigned i = 0; i < frames; ++i) {
+            wet[2 * i] = mono[i] * part_send + variation[2 * i] * route_left;
+            wet[2 * i + 1] = mono[i] * right_send + variation[2 * i + 1] * route_right;
+        }
+    } else {
+        for (unsigned i = 0; i < frames; ++i) {
+            wet[2 * i] = mono[i] * part_send;
+            wet[2 * i + 1] = mono[i] * right_send;
+        }
+    }
+#if FMPM_FACTORY_SYMPHONIC
+    if (preset->chorus >= SYMPHONIC_ROW_BASE) {
+        if (fmpm_symphonic_process(&fmpm_chorus_block.symphonic, frames, wet) != 0) {
+            fmpm_modulation_patch = NULL;
+            return false;
+        }
+    } else
+#endif
+    if (preset->chorus)
+        fmpm_chorus_process(&fmpm_chorus_block.chorus, frames, wet);
+    else
+        fmpm_phaser_process(&fmpm_chorus_block.phaser, &factory_phaser_configs[preset->phaser - 1], frames, wet);
+    return true;
+}
+
+static void fmpm_add_modulation(const float *wet, float *stereo, float *reverb_input, unsigned frames)
+{
+    const struct fmpm_modulation_patch *preset = fmpm_modulation_patch;
+    unsigned left_code = preset->returns[0], right_code = preset->returns[1], reverb_code = preset->to_reverb;
+#if FMPM_CUSTOM_EFFECTS
+    if (fmpm_effect_capture == NULL) {
+        const uint8_t *effects = fmpm_voice.performance.preset.effects;
+        left_code = fmpm_effect_code(effects[32], effects[33]);
+        right_code = fmpm_effect_code(effects[32], 128u - effects[33]);
+        reverb_code = fmpm_system_send_code(effects[34]);
+    }
+#endif
+    float left = fmpm_mixer_gain(left_code);
+    float right = fmpm_mixer_gain(right_code);
+    float reverb = 1.4142135623730951f * fmpm_mixer_gain(reverb_code);
+    for (unsigned i = 0; i < frames; ++i) {
+        reverb_input[i] += (wet[2 * i] + wet[2 * i + 1]) * reverb;
+        stereo[2 * i] += wet[2 * i] * left;
+        stereo[2 * i + 1] += wet[2 * i + 1] * right;
+    }
+}
+
+static bool fmpm_mix_modulation_variation(const struct fmpm_performance *perf, const float *mono,
+                                         float *stereo, unsigned frames, float dry, float send,
+                                         const float pan[2], float fader)
+{
+    const struct fmpm_modulation_variation *preset = fmpm_variation_patch;
+    float effect[128], wet[128], reverb_input[64];
+#if FMPM_FACTORY_VARIATION_SYMPHONIC
+    bool symphonic = preset->row >= SYMPHONIC_ROW_BASE;
+    if (symphonic) {
+        if (preset->mid_eq) {
+            const float *mid = factory_variation_mid[preset->mid_eq - 1];
+            float *state = fmpm_variation_mid_state;
+            for (unsigned i = 0; i < frames; ++i) {
+                float sample = mono[i];
+                float filtered = mid[0] * sample + state[0];
+                state[0] = mid[1] * sample + mid[3] * filtered + state[1];
+                state[1] = mid[2] * sample + mid[4] * filtered;
+                effect[2 * i] = effect[2 * i + 1] = filtered;
+            }
+        } else {
+            for (unsigned i = 0; i < frames; ++i)
+                effect[2 * i] = effect[2 * i + 1] = mono[i];
+        }
+        if (fmpm_symphonic_process(&fmpm_variation.symphonic, frames, effect) != 0) {
+            fmpm_variation_patch = NULL;
+            return false;
+        }
+    } else
+#endif
+    {
+        float input = preset->system ?
+            (float)factory_send_gains[perf->preset.part[0x14] & 127][0] * (0.5f / 32768.0f) * fader : 0.5f;
+        float in_left = preset->system ? input * pan[0] * 1.4142135623730951f : input;
+        float in_right = preset->system ? input * pan[1] * 1.4142135623730951f : input;
+        for (unsigned i = 0; i < frames; ++i) {
+            effect[2 * i] = mono[i] * in_left;
+            effect[2 * i + 1] = mono[i] * in_right;
+        }
+        fmpm_chorus_process(&fmpm_variation.chorus, frames, effect);
+    }
+    if (preset->system) {
+        float left = fmpm_mixer_gain(preset->returns[0]), right = fmpm_mixer_gain(preset->returns[1]);
+#if FMPM_CUSTOM_EFFECTS
+        fmpm_variation_returns(perf, &left, &right);
+#endif
+        unsigned reverb_code = preset->to_reverb, chorus_code = preset->to_chorus;
+#if FMPM_CUSTOM_EFFECTS
+        if (fmpm_effect_capture == NULL) {
+            reverb_code = fmpm_system_send_code(perf->preset.effects[65]);
+            chorus_code = fmpm_system_send_code(perf->preset.effects[66]);
+        }
+#endif
+        float reverb = 1.4142135623730951f * fmpm_mixer_gain(reverb_code);
+        float gain = fmpm_mixer_gain(chorus_code);
+        const float cross[2] = {gain, gain};
+        bool have_modulation = fmpm_render_modulation(perf, mono, effect, cross, fader, wet, frames);
+        for (unsigned i = 0; i < frames; ++i) {
+            reverb_input[i] = mono[i] * send + (effect[2 * i] + effect[2 * i + 1]) * reverb;
+            effect[2 * i] = mono[i] * (dry * pan[0]) + effect[2 * i] * left;
+            effect[2 * i + 1] = mono[i] * (dry * pan[1]) + effect[2 * i + 1] * right;
+        }
+        if (have_modulation)
+            fmpm_add_modulation(wet, effect, reverb_input, frames);
+    }
+#if FMPM_FACTORY_VARIATION_SYMPHONIC
+    else if (symphonic) {
+        float clean = dry * fmpm_mixer_gain(preset->gain[0]);
+        float processed = dry * fmpm_mixer_gain(preset->gain[1]);
+        float reverb = fader * (1.4142135623730951f * fmpm_mixer_gain(preset->to_reverb));
+        float gain = fmpm_mixer_gain(preset->to_chorus);
+        const float cross[2] = {gain, gain};
+        bool have_modulation = fmpm_render_modulation(perf, mono, effect, cross, fader, wet, frames);
+        for (unsigned i = 0; i < frames; ++i) {
+            float left = effect[2 * i], right = effect[2 * i + 1];
+            reverb_input[i] = (left + right) * reverb;
+            effect[2 * i] = mono[i] * (clean * pan[0]) + left * processed;
+            effect[2 * i + 1] = mono[i] * (clean * pan[1]) + right * processed;
+        }
+        if (have_modulation)
+            fmpm_add_modulation(wet, effect, reverb_input, frames);
+    }
+#endif
+    else {
+        float clean = fmpm_mixer_gain(preset->gain[0]), processed = fmpm_mixer_gain(preset->gain[1]);
+        for (unsigned i = 0; i < frames; ++i) {
+            float left = mono[i] * (clean * pan[0]) + effect[2 * i] * processed;
+            float right = mono[i] * (clean * pan[1]) + effect[2 * i + 1] * processed;
+            reverb_input[i] = (left + right) * (0.5f * send);
+            effect[2 * i] = left * dry;
+            effect[2 * i + 1] = right * dry;
+        }
+    }
+    if (fmpm_reverb_active) {
+        fmpm_reverb_process(&fmpm_reverb, frames, reverb_input, stereo);
+        for (unsigned i = 0; i < 2 * frames; ++i)
+            stereo[i] += effect[i];
+    } else {
+        memcpy(stereo, effect, 2 * frames * sizeof(float));
+    }
+    return true;
+}
+#endif
+
+#if FMPM_FACTORY_DELAY
+static void fmpm_select_delay(void)
+{
+    fmpm_delay_dirty = false;
+    fmpm_delay_patch = NULL;
+    unsigned row = fmpm_effect_capture ? fmpm_effect_capture->delay : 0;
+#if FMPM_CUSTOM_EFFECTS
+    const struct fmpm_performance *perf = &fmpm_voice.performance;
+    if (fmpm_effect_capture == NULL)
+        row = FMPM_FIND_EFFECT(perf->preset.effects, custom_delay_lookup);
+#endif
+    if (!row)
+        return;
+    const struct fmpm_delay_patch *preset = &factory_delay_patches[row - 1];
+    for (unsigned gain = 0; gain < DELAY_GAIN_COUNT; ++gain)
+        for (unsigned side = 0; side < 2; ++side) {
+            unsigned code = preset->gains[gain][side];
+            float scale = 1.0f;
+            /* Reverb uses sqrt(2) times the attenuation, an exact 8-step shift. */
+            if (gain == DELAY_TO_REVERB && code != 255) {
+                if (code < 8) {
+                    code += 16;
+                    scale = 2.0f;
+                }
+                code -= 8;
+            }
+            fmpm_delay_gains[gain][side] = scale * fmpm_mixer_gain(code);
+        }
+#if FMPM_FACTORY_AURAL_EXCITER
+    if (preset->exciter) {
+        fmpm_variation_state.exciter = (struct fmpm_exciter){0};
+        fmpm_delay_patch = preset;
+        return;
+    }
+#endif
+#if FMPM_FACTORY_COMPRESSOR
+    if (preset->compressor) {
+#if FMPM_FACTORY_COMPRESSOR_SYSTEM
+        if (preset->system && !fmpm_eq_active)
+            return;
+#endif
+        fmpm_variation_state.compressor = (struct fmpm_compressor){0};
+        fmpm_delay_patch = preset;
+        return;
+    }
+#endif
+#if FMPM_FACTORY_TOUCH_WAH
+    if (preset->touch_wah) {
+#if FMPM_FACTORY_TOUCH_WAH_SYSTEM
+        if (preset->system && !fmpm_drive_active)
+            return;
+#endif
+        fmpm_variation_state.touch_wah = (struct fmpm_touch_wah){0};
+        fmpm_delay_patch = preset;
+        return;
+    }
+#endif
+    const float *dry = fmpm_delay_gains[DELAY_DRY], *wet = fmpm_delay_gains[DELAY_WET];
+    /* Reverb takes only its active histories at the start of the pool. */
+    unsigned reverb_samples = fmpm_reverb_history_samples;
+    float *history = fmpm_effect_history + reverb_samples;
+    unsigned capacity = EFFECT_POOL_SAMPLES - reverb_samples;
+#if FMPM_FACTORY_ROOM3
+    if (preset->room3) {
+        if (fmpm_room3_reset(&fmpm_room3, &factory_room3, history, capacity))
+            fmpm_delay_patch = preset;
+        return;
+    }
+#endif
+#if FMPM_FACTORY_TREMOLO
+    if (preset->tremolo) {
+        if (capacity >= FMPM_TREMOLO_HISTORY) {
+            fmpm_tremolo_reset(&fmpm_tremolo, history);
+            fmpm_delay_patch = preset;
+        }
+        return;
+    }
+#endif
+#if FMPM_FACTORY_ROTARY
+    if (preset->rotary) {
+        if (capacity >= FMPM_ROTARY_HISTORY) {
+            fmpm_rotary_reset(&fmpm_rotary, history);
+            fmpm_delay_patch = preset;
+        }
+        return;
+    }
+#endif
+#if FMPM_FACTORY_PITCH_CHANGE
+    if (preset->pitch) {
+        const struct fmpm_pitch_config *config = &factory_pitch_change[preset->pitch - 1];
+        if (fmpm_pitch_change_reset(&fmpm_variation_state.pitch_change, config, history, capacity) == 0)
+            fmpm_delay_patch = preset;
+        return;
+    }
+#endif
+#if FMPM_FACTORY_EARLY_REF
+    if (preset->early_ref) {
+        const struct fmpm_early_ref_config *config = &factory_early_ref_configs[preset->early_ref - 1];
+#if FMPM_FACTORY_REFLECTION_RETURN
+        const float mute[2] = {0, 0}, unity[2] = {1, 1};
+        if (preset->reflection_return) {
+            dry = mute;
+            wet = unity;
+        }
+#endif
+        if (fmpm_early_ref_reset(&fmpm_early_ref, config, dry, wet, history, capacity) == 0)
+            fmpm_delay_patch = preset;
+        return;
+    }
+#endif
+#if FMPM_FACTORY_STEREO_DELAY
+    if (preset->stereo) {
+        const struct fmpm_stereo_delay_patch *packed = &factory_stereo_delay_configs[preset->stereo - 1];
+        bool echo = packed->echo;
+        float damping = packed->damping * 0x1p-9f;
+        fmpm_stereo_config = (struct fmpm_delay_stereo_config){
+            .write_offset = {echo ? 1 : 16384, echo ? 16384 : 1},
+            .right_input = {!echo, echo},
+        };
+        for (unsigned i = 0; i < 4; ++i)
+            fmpm_stereo_config.read_offset[i] = packed->read_offset[i];
+        for (unsigned side = 0; side < 2; ++side) {
+            memcpy(fmpm_stereo_config.input_filter[side], factory_stereo_delay_filter,
+                   sizeof(factory_stereo_delay_filter));
+            fmpm_stereo_config.damping[side][0] = damping;
+            fmpm_stereo_config.damping[side][1] = 1.0f - damping;
+            fmpm_stereo_config.feedback[side][side ^ !echo] = packed->feedback[side] * 0x1p-9f;
+            fmpm_stereo_config.direct[side][side] = echo ? 0.0f : dry[side];
+            fmpm_stereo_config.taps[side][0] = echo ? 1.0f : 0.5f * wet[side];
+            fmpm_stereo_config.taps[side][side + 1] = packed->secondary * 0x1p-9f;
+        }
+        if (fmpm_delay_stereo_reset(&fmpm_stereo_delay, &fmpm_stereo_config, history, capacity) == 0)
+            fmpm_delay_patch = preset;
+        return;
+    }
+#endif
+    struct fmpm_delay_lr_config config = {
+        .feedback_age = {preset->ages[0], preset->ages[1]},
+        .output_age = {preset->ages[2], preset->ages[3]},
+        .input_right = 1.0f,
+        .direct = {{dry[0], 0}, {0, dry[1]}},
+        .taps = {{0, wet[0], 0}, {0, 0, wet[1]}},
+    };
+    uint16_t words[FMPM_DELAY_LR_NATIVE_WORDS] = {0};
+    for (unsigned i = 0; i < sizeof(factory_delay_word_slots); ++i)
+        words[factory_delay_word_slots[i]] = preset->words[i];
+#if FMPM_FACTORY_DELAY_LCR
+    if (preset->center_tap)
+        fmpm_delay_lcr_native_filters(&config, words, wet);
+    else
+#endif
+        fmpm_delay_lr_native_filters(&config, words);
+    if (fmpm_delay_lr_reset_split(&fmpm_delay, &config, history, capacity,
+                                  fmpm_delay_tail, EFFECT_TAIL_SAMPLES) == 0)
+        fmpm_delay_patch = preset;
+}
+
+static void fmpm_mix_delay(const struct fmpm_performance *perf, const float *mono,
+                           float *stereo, unsigned frames, float dry, float send, const float pan[2], float fader)
+{
+    const struct fmpm_delay_patch *preset = fmpm_delay_patch;
+    float effect[128], reverb_input[64];
+#if FMPM_FACTORY_ECHO || FMPM_FACTORY_PITCH_CHANGE || FMPM_FACTORY_AURAL_EXCITER || FMPM_FACTORY_COMPRESSOR || FMPM_FACTORY_ROTARY || FMPM_FACTORY_REFLECTION_RETURN || FMPM_FACTORY_TREMOLO
+    bool wet_insert_return = false;
+#if FMPM_FACTORY_PITCH_CHANGE
+    wet_insert_return |= preset->pitch != 0;
+#endif
+#if FMPM_FACTORY_AURAL_EXCITER
+    wet_insert_return |= preset->exciter != 0;
+#endif
+#if FMPM_FACTORY_COMPRESSOR
+    wet_insert_return |= preset->compressor != 0;
+#endif
+#if FMPM_FACTORY_ROTARY
+    wet_insert_return |= preset->rotary != 0;
+#endif
+#if FMPM_FACTORY_TREMOLO
+    wet_insert_return |= preset->tremolo;
+#endif
+#if FMPM_FACTORY_REFLECTION_RETURN
+    wet_insert_return |= preset->reflection_return;
+#endif
+#if FMPM_FACTORY_ECHO
+    wet_insert_return |= preset->stereo && factory_stereo_delay_configs[preset->stereo - 1].echo;
+#endif
+#endif
+#if FMPM_FACTORY_TOUCH_WAH_SYSTEM || FMPM_FACTORY_COMPRESSOR_SYSTEM
+    bool post_mono_send = false;
+#if FMPM_FACTORY_TOUCH_WAH_SYSTEM
+    post_mono_send |= preset->touch_wah != 0;
+#endif
+#if FMPM_FACTORY_COMPRESSOR_SYSTEM
+    post_mono_send |= preset->compressor != 0;
+#endif
+    if (post_mono_send && preset->system) {
+        /* These sends use the mono insert output before part pan. The
+         * stereo output buffer is scratch space until the final mix. */
+        unsigned code = factory_effect_levels[perf->preset.part[0x14] & 127] + FMPM_POST_MONO_SEND_PAD;
+        float gain = fmpm_mixer_gain(code) * fader;
+        for (unsigned i = 0; i < frames; ++i)
+            stereo[i] = mono[i] * gain;
+    } else
+#endif
+    if (preset->system) {
+        float pre_gain = (float)factory_send_gains[perf->preset.part[0x14] & 127][1] * (2.8284271247461903f / 32768.0f);
+        pre_gain *= fader;
+        float left = pre_gain * pan[0], right = pre_gain * pan[1];
+#if FMPM_FACTORY_STEREO_DELAY
+        if (preset->stereo && perf->preset.effects[92] == 0 && stereo_delay_post_insert_pan != 0)
+            left = right = pre_gain * stereo_delay_post_insert_pan;
+#endif
+        for (unsigned i = 0; i < frames; ++i) {
+            effect[2 * i] = mono[i] * left;
+            effect[2 * i + 1] = mono[i] * right;
+        }
+    } else {
+        for (unsigned i = 0; i < frames; ++i)
+            effect[2 * i] = effect[2 * i + 1] = mono[i];
+    }
+#if FMPM_FACTORY_TOUCH_WAH
+    if (preset->touch_wah)
+        fmpm_touch_wah_process(&fmpm_variation_state.touch_wah, &factory_touch_wah[preset->touch_wah - 1],
+                               frames, preset->system ? stereo : mono, effect);
+    else
+#endif
+#if FMPM_FACTORY_AURAL_EXCITER
+    if (preset->exciter)
+        fmpm_exciter_process(&fmpm_variation_state.exciter, &factory_exciter[preset->exciter - 1], frames, mono, effect);
+    else
+#endif
+#if FMPM_FACTORY_COMPRESSOR
+    if (preset->compressor)
+        fmpm_compressor_process(&fmpm_variation_state.compressor, &factory_compressor[preset->compressor - 1],
+                                frames, preset->system ? stereo : mono, effect);
+    else
+#endif
+#if FMPM_FACTORY_ROTARY
+    if (preset->rotary)
+        fmpm_rotary_process(&fmpm_rotary, &factory_rotary[preset->rotary - 1], frames, mono, effect);
+    else
+#endif
+#if FMPM_FACTORY_TREMOLO
+    if (preset->tremolo)
+        fmpm_tremolo_process(&fmpm_tremolo, &factory_tremolo, frames, mono, effect);
+    else
+#endif
+#if FMPM_FACTORY_ROOM3
+    if (preset->room3)
+        fmpm_room3_process(&fmpm_room3, &factory_room3, frames, effect);
+    else
+#endif
+#if FMPM_FACTORY_PITCH_CHANGE
+    if (preset->pitch)
+        fmpm_pitch_change_process(&fmpm_variation_state.pitch_change, frames, effect);
+    else
+#endif
+#if FMPM_FACTORY_EARLY_REF
+    if (preset->early_ref)
+        fmpm_early_ref_process(&fmpm_early_ref, frames, effect);
+    else
+#endif
+#if FMPM_FACTORY_STEREO_DELAY
+    if (preset->stereo)
+        fmpm_delay_stereo_process(&fmpm_stereo_delay, frames, effect);
+    else
+#endif
+        fmpm_delay_lr_process(&fmpm_delay, frames, effect);
+#if FMPM_FACTORY_MODULATION
+    float modulation[128];
+    bool has_cross_send = preset->system;
+#if FMPM_FACTORY_PITCH_CHANGE
+    has_cross_send |= preset->pitch != 0;
+#endif
+#if FMPM_FACTORY_AURAL_EXCITER
+    has_cross_send |= preset->exciter != 0;
+#endif
+    const float *cross_send = has_cross_send ? fmpm_delay_gains[DELAY_TO_CHORUS] : NULL;
+#if FMPM_CUSTOM_EFFECTS
+    float system_chorus[2];
+    if (preset->system && fmpm_effect_capture == NULL) {
+        system_chorus[0] = system_chorus[1] = fmpm_mixer_gain(fmpm_system_send_code(perf->preset.effects[66]));
+        cross_send = system_chorus;
+    }
+#endif
+#if FMPM_FACTORY_TOUCH_WAH
+    float wah_send[2];
+    if (preset->touch_wah && !preset->system) {
+        /* The insert's mixed mono output feeds both part sends before pan. */
+        float clean = fmpm_delay_gains[DELAY_DRY][0];
+        float wet = fmpm_delay_gains[DELAY_WET][0];
+        for (unsigned i = 0; i < frames; ++i)
+            effect[2 * i] = effect[2 * i + 1] = mono[i] * clean + effect[2 * i] * wet;
+        float chorus = (float)factory_send_gains[perf->preset.part[0x12] & 127][0] * (0.5f / 32768.0f);
+        wah_send[0] = wah_send[1] = chorus * fader;
+        cross_send = wah_send;
+    }
+#endif
+    bool have_modulation = fmpm_render_modulation(perf, mono, effect, cross_send, fader, modulation, frames);
+#endif
+
+#if FMPM_FACTORY_TOUCH_WAH
+    if (preset->touch_wah && !preset->system) {
+        float left = dry * pan[0], right = dry * pan[1];
+        for (unsigned i = 0; i < frames; ++i) {
+            float sample = effect[2 * i];
+            reverb_input[i] = sample * send;
+            effect[2 * i] = sample * left;
+            effect[2 * i + 1] = sample * right;
+        }
+    } else
+#endif
+    if (preset->system) {
+        float left = dry * pan[0], right = dry * pan[1];
+        float wet_left = fmpm_delay_gains[DELAY_RETURN][0], wet_right = fmpm_delay_gains[DELAY_RETURN][1];
+#if FMPM_CUSTOM_EFFECTS
+        fmpm_variation_returns(perf, &wet_left, &wet_right);
+#endif
+        const float *to_reverb = fmpm_delay_gains[DELAY_TO_REVERB];
+#if FMPM_CUSTOM_EFFECTS
+        float system_reverb[2];
+        if (fmpm_effect_capture == NULL) {
+            unsigned code = fmpm_system_send_code(perf->preset.effects[65]);
+            system_reverb[0] = system_reverb[1] = fmpm_mixer_gain(code == 255 ? code : code - 8u);
+            to_reverb = system_reverb;
+        }
+#endif
+        for (unsigned i = 0; i < frames; ++i) {
+            reverb_input[i] = mono[i] * send + (effect[2 * i] * to_reverb[0] +
+                                               effect[2 * i + 1] * to_reverb[1]);
+            effect[2 * i] = effect[2 * i] * wet_left + mono[i] * left;
+            effect[2 * i + 1] = effect[2 * i + 1] * wet_right + mono[i] * right;
+        }
+    }
+#if FMPM_FACTORY_ECHO || FMPM_FACTORY_PITCH_CHANGE || FMPM_FACTORY_AURAL_EXCITER || FMPM_FACTORY_COMPRESSOR || FMPM_FACTORY_ROTARY || FMPM_FACTORY_REFLECTION_RETURN || FMPM_FACTORY_TREMOLO
+    else if (wet_insert_return) {
+        /* These inserts feed reverb from the wet return independently of CC91. */
+        float direct_left = dry * pan[0] * fmpm_delay_gains[DELAY_DRY][0];
+        float direct_right = dry * pan[1] * fmpm_delay_gains[DELAY_DRY][1];
+        float wet_left = dry * fmpm_delay_gains[DELAY_WET][0];
+        float wet_right = dry * fmpm_delay_gains[DELAY_WET][1];
+        float reverb_left = fader * fmpm_delay_gains[DELAY_TO_REVERB][0];
+        float reverb_right = fader * fmpm_delay_gains[DELAY_TO_REVERB][1];
+        for (unsigned i = 0; i < frames; ++i) {
+            reverb_input[i] = effect[2 * i] * reverb_left + effect[2 * i + 1] * reverb_right;
+            effect[2 * i] = mono[i] * direct_left + effect[2 * i] * wet_left;
+            effect[2 * i + 1] = mono[i] * direct_right + effect[2 * i + 1] * wet_right;
+        }
+    }
+#endif
+    else {
+        for (unsigned i = 0; i < frames; ++i) {
+            reverb_input[i] = (effect[2 * i] + effect[2 * i + 1]) * (0.5f * send);
+            effect[2 * i] *= dry;
+            effect[2 * i + 1] *= dry;
+        }
+    }
+#if FMPM_FACTORY_MODULATION
+    if (have_modulation)
+        fmpm_add_modulation(modulation, effect, reverb_input, frames);
+#endif
+    if (fmpm_reverb_active) {
+        fmpm_reverb_process(&fmpm_reverb, frames, reverb_input, stereo);
+        for (unsigned i = 0; i < 2 * frames; ++i)
+            stereo[i] += effect[i];
+    } else {
+        memcpy(stereo, effect, 2 * frames * sizeof(float));
+    }
+}
+#endif
+
+#if FMPM_FACTORY_REVERB && FMPM_CUSTOM_EFFECTS && FMPM_FACTORY_EQ
+static bool fmpm_amp_system_profile(void)
+{
+#if FMPM_FACTORY_SOFTWARE_AMP
+    return fmpm_amp_patch && fmpm_amp_patch->system && fmpm_effect_capture == NULL;
+#else
+    return false;
+#endif
+}
+
+static void fmpm_mix_custom_variation(const struct fmpm_performance *perf, const float *mono,
+                                       float *stereo, unsigned frames, float dry, float send,
+                                       const float pan[2], float fader, bool amp)
+{
+    const uint8_t *effects = perf->preset.effects, *part = perf->preset.part;
+    bool system = effects[67] == 1;
+    float effect[128], wet[128], reverb_input[64];
+#if FMPM_FACTORY_SOFTWARE_AMP
+    if (amp) {
+        float input_gain = fmpm_amp_patch->post_insert_send_gain;
+        if (input_gain == 0.0f)
+            input_gain = 0.5f * (pan[0] + pan[1]);
+        float input = (float)factory_send_gains[part[0x14] & 127][0] * (1.0f / 32768.0f);
+        float gain = (input * input_gain) * fader;
+        for (unsigned i = 0; i < frames; ++i)
+            wet[i] = mono[i] * gain;
+        fmpm_amp_process(&fmpm_amp, frames, wet);
+        for (unsigned i = 0; i < frames; ++i)
+            effect[2 * i] = effect[2 * i + 1] = wet[i];
+    } else
+#endif
+    {
+        float input = system ? fmpm_mixer_gain(factory_effect_levels[part[0x14] & 127]) * fader : 1.0f;
+        for (unsigned i = 0; i < frames; ++i) {
+            effect[2 * i] = mono[i] * (input * pan[0]);
+            effect[2 * i + 1] = mono[i] * (input * pan[1]);
+        }
+        fmpm_insert_eq_process_stereo(fmpm_stereo_eq, frames, effect);
+    }
+    float left = dry, right = dry, reverb, chorus;
+    if (system) {
+        fmpm_variation_returns(perf, &left, &right);
+        reverb = 1.4142135623730951f * fmpm_mixer_gain(fmpm_system_send_code(effects[65]));
+        chorus = fmpm_mixer_gain(fmpm_system_send_code(effects[66]));
+    } else {
+        /* H8 sends the panned stereo insert output to both system blocks. */
+        reverb = 0.7071067811865475f * send;
+        chorus = 0.5f * fader * fmpm_mixer_gain(factory_effect_levels[part[0x12] & 127]);
+    }
+#if FMPM_FACTORY_MODULATION
+    const float cross[2] = {chorus, chorus};
+    bool have_modulation = fmpm_render_modulation(perf, mono, effect, cross, fader, wet, frames);
+#endif
+    for (unsigned i = 0; i < frames; ++i) {
+        reverb_input[i] = (effect[2 * i] + effect[2 * i + 1]) * reverb;
+        stereo[2 * i] = effect[2 * i] * left;
+        stereo[2 * i + 1] = effect[2 * i + 1] * right;
+        if (system) {
+            reverb_input[i] += mono[i] * send;
+            stereo[2 * i] += mono[i] * (dry * pan[0]);
+            stereo[2 * i + 1] += mono[i] * (dry * pan[1]);
+        }
+    }
+#if FMPM_FACTORY_MODULATION
+    if (have_modulation)
+        fmpm_add_modulation(wet, stereo, reverb_input, frames);
+#endif
+    if (fmpm_reverb_active) {
+        fmpm_reverb_process(&fmpm_reverb, frames, reverb_input, wet);
+        for (unsigned i = 0; i < 2 * frames; ++i)
+            stereo[i] += wet[i];
+    }
+}
+#endif
+
+#if FMPM_FACTORY_REVERB
+/* Mix the direct bus and reverb bus from the recovered send
+ * matrix. The prototype uses normalized float samples at the bus inputs. */
+void fmpm_mix_reverb(const float *mono, float *stereo, unsigned frames)
+{
+    const struct fmpm_performance *perf = &fmpm_voice.performance;
+    fmpm_resolve_effects(perf->preset.effects);
+    if (fmpm_reverb_dirty) {
+        fmpm_reverb_dirty = false;
+        unsigned row = fmpm_effect_capture ? fmpm_effect_capture->reverb : 0;
+#if FMPM_CUSTOM_EFFECTS
+        bool use_profile = fmpm_effect_capture == NULL;
+        if (use_profile)
+            row = FMPM_FIND_EFFECT(perf->preset.effects, custom_reverb_lookup);
+#endif
+#if FMPM_COMPACT_REVERB_RECORDS
+        uint8_t capture[FMPM_REVERB_RECORD_BYTES];
+        const uint8_t *record = NULL;
+        if (row) {
+            fmpm_reverb_expand_record(capture, factory_reverb_codes[row - 1], factory_reverb_groups,
+                                      sizeof(factory_reverb_groups) / sizeof(factory_reverb_groups[0]),
+                                      factory_reverb_fields, factory_reverb_dictionary);
+            record = capture;
+        }
+#else
+        const uint8_t *record = row ? factory_reverb_records[row - 1] : NULL;
+#endif
+        unsigned left = record ? record[292] : 255, right = record ? record[293] : 255;
+        const float returns[2] = {2.0f * fmpm_mixer_gain(left), 2.0f * fmpm_mixer_gain(right)};
+        bool enabled = record && perf->preset.effects[0] != 0 && (returns[0] != 0 || returns[1] != 0);
+#if FMPM_CUSTOM_EFFECTS
+        /* A muted live return must retain its history and shared-memory layout. */
+        if (record && use_profile)
+            enabled = perf->preset.effects[0] != 0;
+#endif
+#if FMPM_FACTORY_DELAY
+        int used = enabled ? fmpm_reverb_reset_shared(&fmpm_reverb, record, returns,
+                                                      fmpm_effect_history, EFFECT_POOL_SAMPLES) : -1;
+        fmpm_reverb_active = used >= 0;
+        fmpm_reverb_history_samples = used >= 0 ? (unsigned)used : 0;
+#else
+        fmpm_reverb_active = enabled && fmpm_reverb_reset(&fmpm_reverb, record, returns) == 0;
+#endif
+    }
+#if FMPM_CUSTOM_EFFECTS
+    if (fmpm_reverb_active && fmpm_effect_capture == NULL) {
+        const uint8_t *effects = perf->preset.effects;
+        fmpm_reverb.return_gain[0] = 2.0f * fmpm_mixer_gain(fmpm_effect_code(effects[12], effects[13]));
+        fmpm_reverb.return_gain[1] = 2.0f * fmpm_mixer_gain(fmpm_effect_code(effects[12], 128u - effects[13]));
+    }
+#endif
+#if FMPM_FACTORY_MODULATION
+    if (fmpm_modulation_dirty)
+        fmpm_select_modulation();
+#endif
+    float dry = (float)factory_send_gains[perf->preset.part[0x11] & 127][1] * (1.0f / 32768.0f);
+#if FMPM_FACTORY_SOFTWARE_DRIVE
+    /* The native insert has its own output path when the parallel direct bus is muted. */
+    if (fmpm_drive_active && dry == 0.0f)
+        dry = (float)factory_send_gains[127][1] * (1.0f / 32768.0f);
+#endif
+#if FMPM_FACTORY_SOFTWARE_AMP && FMPM_CUSTOM_EFFECTS
+    if (fmpm_amp_patch && !fmpm_amp_patch->system && fmpm_effect_capture == NULL && dry == 0.0f)
+        dry = (float)factory_send_gains[127][1] * (1.0f / 32768.0f);
+#endif
+    float fader = fmpm_insert_fader(perf);
+    dry *= fader;
+    float pan[2];
+    fmpm_pan_gains(perf, pan);
+    float send = (float)factory_send_gains[perf->preset.part[0x13] & 127][0] * (2.0f / 32768.0f);
+    send *= fader;
+#if FMPM_CUSTOM_EFFECTS && FMPM_FACTORY_EQ
+    bool custom_amp = fmpm_amp_system_profile();
+    if (fmpm_stereo_eq_active || custom_amp) {
+        fmpm_mix_custom_variation(perf, mono, stereo, frames, dry, send, pan, fader, custom_amp);
+        return;
+    }
+#endif
+#if FMPM_FACTORY_DELAY
+    if (fmpm_delay_dirty)
+        fmpm_select_delay();
+    if (fmpm_delay_patch
+#if FMPM_FACTORY_ROOM3
+        /* At the factory CC94 value, preserve the existing mix and Chorus
+         * phase until Room 3 receives input. Keep its tail after muting. */
+        && (!fmpm_delay_patch->room3 || fmpm_room3.elapsed || perf->preset.part[0x14])
+#endif
+    ) {
+        fmpm_mix_delay(perf, mono, stereo, frames, dry, send, pan, fader);
+        return;
+    }
+#endif
+    float left = dry * pan[0], right = dry * pan[1];
+#if FMPM_FACTORY_MODULATION
+    if (fmpm_variation_patch && fmpm_mix_modulation_variation(perf, mono, stereo, frames, dry, send, pan, fader))
+        return;
+    float modulation[128], input[64];
+    if (fmpm_render_modulation(perf, mono, NULL, NULL, fader, modulation, frames)) {
+        for (unsigned i = 0; i < frames; ++i) {
+            input[i] = mono[i] * send;
+            stereo[2 * i] = mono[i] * left;
+            stereo[2 * i + 1] = mono[i] * right;
+        }
+        fmpm_add_modulation(modulation, stereo, input, frames);
+        if (fmpm_reverb_active) {
+            fmpm_reverb_process(&fmpm_reverb, frames, input, modulation);
+            for (unsigned i = 0; i < 2 * frames; ++i)
+                stereo[i] += modulation[i];
+        }
+    } else
+#endif
+    if (fmpm_reverb_active) {
+        float input[64];
+        for (unsigned i = 0; i < frames; ++i)
+            input[i] = mono[i] * send;
+        fmpm_reverb_process(&fmpm_reverb, frames, input, stereo);
+        for (unsigned i = 0; i < frames; ++i) {
+            stereo[2 * i] += mono[i] * left;
+            stereo[2 * i + 1] += mono[i] * right;
+        }
+    } else {
+        for (unsigned i = 0; i < frames; ++i) {
+            stereo[2 * i] = mono[i] * left;
+            stereo[2 * i + 1] = mono[i] * right;
+        }
+    }
+#if FMPM_FACTORY_SOFTWARE_AMP
+    if (fmpm_amp_patch && fmpm_amp_patch->system) {
+        /* System Amp Simulator and the Variation delays use the same stereo send.
+         * Average the panned inputs into the mono amplifier circuit. */
+        float amp_send = (float)factory_send_gains[perf->preset.part[0x14] & 127][0] * (1.0f / 32768.0f);
+        float input_gain = fmpm_amp_patch->post_insert_send_gain;
+        if (input_gain == 0.0f)
+            input_gain = 0.5f * (pan[0] + pan[1]);
+        float gain = (amp_send * input_gain) * fader;
+        float effect[64];
+        for (unsigned i = 0; i < frames; ++i)
+            effect[i] = mono[i] * gain;
+        fmpm_amp_process(&fmpm_amp, frames, effect);
+        float left = fmpm_amp_patch->return_gain[0], right = fmpm_amp_patch->return_gain[1];
+#if FMPM_CUSTOM_EFFECTS
+        fmpm_variation_returns(perf, &left, &right);
+#endif
+        for (unsigned i = 0; i < frames; ++i) {
+            stereo[2 * i] += effect[i] * left;
+            stereo[2 * i + 1] += effect[i] * right;
+        }
+    }
+#endif
+}
+#endif
+
+static inline int32_t fmpm_audio_word(float sample)
+{
+    sample = sample > 1.0f ? 1.0f : sample < -1.0f ? -1.0f : sample;
+    return (int32_t)(sample * 8388607.0f);
+}
+
+#if FMPM_RENDER_PIPELINE && FMPM_FACTORY_REVERB
+enum { FMPM_EFFECT_BATCH = 16,
+       FMPM_DEMO_SBC_BATCH = 12,
+#if FMPM_DEMO_PLAYBACK
+       FMPM_DEMO_BATCH = 8,
+#else
+       FMPM_DEMO_BATCH = FMPM_EFFECT_BATCH,
+#endif
+};
+struct fmpm_effect_job {
+    unsigned count, cursor;
+    bool started, failed;
+#if FM1B_BT_AUDIO && !defined(PLAT_HOST)
+    bool encode_sbc;
+#endif
+    struct fmpm_post_input tone[FMPM_EFFECT_BATCH];
+    float stereo[2 * FMPM_EFFECT_BATCH];
+};
+
+static void fmpm_effect_process(struct fmpm_effect_job *job)
+{
+    float mono[FMPM_EFFECT_BATCH];
+    job->failed = PLAT_FAR(fmpm_dsp_post_batch)(&fmpm_voice.dsp, job->cursor,
+                                              job->tone, job->count, mono) != 0;
+    if (job->failed)
+        return;
+    if (!job->started)
+        memset(mono, 0, job->count * sizeof(*mono));
+#if FMPM_FACTORY_EQ
+    fmpm_apply_inserts(mono, job->count);
+#endif
+    fmpm_mix_reverb(mono, job->stereo, job->count);
+}
+
+#ifndef PLAT_HOST
+static void fmpm_effect_job(uint32_t argument)
+{
+    struct fmpm_effect_job *job = (void *)(uintptr_t)argument;
+    fmpm_effect_process(job);
+#if FM1B_BT_AUDIO
+    if (job->encode_sbc)
+        plat_bta_job();
+#endif
+}
+#endif
+
+static bool fmpm_start_effects(struct fmpm_effect_job *job)
+{
+#ifndef PLAT_HOST
+    if (plat_cpu2_run(fmpm_effect_job, (uint32_t)(uintptr_t)job))
+        return true;
+#endif
+    fmpm_effect_process(job);
+    return false;
+}
+
+/* Only the worker owns the effect state between audio chunks. */
+static unsigned fmpm_render_parallel(int32_t *lr, unsigned frames, float gain)
+{
+    struct fmpm_effect_job jobs[2];
+    unsigned rendered = 0, written = 0, slot = 0;
+    bool pending = false, running = false;
+    unsigned batch = FMPM_EFFECT_BATCH;
+#if FM1B_BT_AUDIO && !defined(PLAT_HOST)
+    int sbc_jobs = plat_bta_streams() ? plat_bta_job_pending() : 0;
+#endif
+#if FMPM_DEMO_PLAYBACK
+    if (fmpm_demo.cursor)
+        batch = plat_bta_streams() ? FMPM_DEMO_SBC_BATCH : FMPM_DEMO_BATCH;
+#endif
+    while (rendered < frames || pending) {
+        struct fmpm_effect_job *next = &jobs[slot];
+        bool ready = rendered < frames;
+        if (ready) {
+            next->count = frames - rendered < batch ? frames - rendered : batch;
+            unsigned phase = fmpm_voice.phase;
+            if (phase >= FMPM_SAMPLE_RATE) {
+                /* A control tick can replace the post-processing coefficients. */
+                if (pending && running) {
+                    plat_cpu2_wait();
+                    running = false;
+                }
+                phase -= FMPM_SAMPLE_RATE;
+            }
+            if (phase + (next->count - 1u) * FMPM_CONTROL_RATE >= FMPM_SAMPLE_RATE) {
+                next->count = 1;
+                while (phase + next->count * FMPM_CONTROL_RATE < FMPM_SAMPLE_RATE)
+                    ++next->count;
+            }
+            next->cursor = fmpm_voice.cursor;
+            next->started = fmpm_voice.control.started;
+#if FM1B_BT_AUDIO && !defined(PLAT_HOST)
+            /* Give the encoder a full tone batch to run alongside. */
+            next->encode_sbc = sbc_jobs > 0 && next->count == batch &&
+                frames - rendered - next->count >= batch &&
+                phase + (2 * batch - 1u) * FMPM_CONTROL_RATE < FMPM_SAMPLE_RATE;
+            sbc_jobs -= next->encode_sbc;
+#endif
+            if (fmpm_synth_render_tone(&fmpm_voice, next->tone, next->count) != 0) {
+                fmpm_audio.failed = true;
+                ready = false;
+                rendered = frames;
+            }
+        }
+        if (pending && running)
+            plat_cpu2_wait();
+        const struct fmpm_effect_job *job = &jobs[slot ^ 1u];
+        if (pending && job->failed) {
+            fmpm_audio.failed = true;
+            return written;
+        }
+
+        /* Convert the completed batch while the worker mixes the next one. */
+        running = ready && fmpm_start_effects(next);
+        if (pending) {
+            for (unsigned j = 0; j < job->count; ++j, ++written) {
+                fmpm_audio.gain += (gain - fmpm_audio.gain) * 0.004f;
+                lr[2 * written] = fmpm_audio_word(job->stereo[2 * j] * fmpm_audio.gain);
+                lr[2 * written + 1] = fmpm_audio_word(job->stereo[2 * j + 1] * fmpm_audio.gain);
+            }
+        }
+        pending = ready;
+        if (ready) {
+            rendered += next->count;
+            slot ^= 1;
+        }
+    }
+    return written;
+}
+#endif
+
+void app_render(int32_t *lr, uint32_t frames, uint32_t master_q12)
+{
+#if FMPM_DEMO_PLAYBACK
+    unsigned demo_action = fmpm_requests.demo_action;
+    fmpm_requests.demo_action = 0;
+    if (demo_action == 1 || fmpm_panic_pending)
+        fmpm_demo_stop();
+#endif
+    if (!fmpm_muted && !fmpm_audio.failed) {
+        if (fmpm_panic_pending) {
+            fmpm_channel_message(0xb0, 120, 0);
+            fmpm_audio.last_wind_input = MIDI_INPUTS;
+            fmpm_audio.keys = fmpm_panel_keys();
+            fmpm_audio.gain = 0.0f;
+            fmpm_panic_pending = false;
+        }
+        fmpm_apply_panel_requests();
+        fmpm_editor_audio();
+#if FMPM_DEMO_PLAYBACK
+        if (demo_action >= 2 && !fmpm_panic_pending)
+            fmpm_demo_start(demo_action - 2);
+#endif
+        if (plat_usb_lost())
+            fmpm_drop_input(PORT_USB, false);
+#ifndef PLAT_HOST
+        if (plat_trs_lost())
+            fmpm_drop_input(PORT_TRS, true);
+        uint32_t ble_lost = plat_ble_midi_lost();
+        if (ble_lost & TO_BLE_HOST)
+            fmpm_drop_input(PORT_BLE, true);
+        if (ble_lost & TO_BLE_DEV)
+            fmpm_drop_input(MIDI_BLE_DEVICE, true);
+#endif
+        fmpm_check_ble_inputs();
+        fmpm_read_midi();
+        if (!fmpm_audio.failed) {
+#if FMPM_DEMO_PLAYBACK
+            if (fmpm_demo.cursor) {
+                fmpm_demo_play(frames);
+                fmpm_audio.keys = fmpm_panel_keys();
+            } else
+#endif
+            {
+                fmpm_check_active_sense();
+                fmpm_read_keys();
+            }
+        }
+    }
+
+    uint32_t i = 0;
+    float gain = (float)master_q12 * (1.0f / 4096.0f);
+#if FMPM_RENDER_PIPELINE && FMPM_FACTORY_REVERB
+    if (!fmpm_muted && !fmpm_audio.failed) {
+        if (!fmpm_audio.wx_expand
+#if FMPM_DEMO_PLAYBACK
+            || fmpm_demo.cursor
+#endif
+        ) {
+            i = fmpm_render_parallel(lr, frames, gain);
+        } else {
+            /* Finish the previous span's worker jobs before applying the next
+             * WX bend step. The step stays on the original sample boundary. */
+            while (!fmpm_audio.failed && i < frames) {
+                unsigned count = fmpm_wx_render_count(frames - i);
+                i += fmpm_render_parallel(lr + 2 * i, count, gain);
+            }
+        }
+    }
+#endif
+    while (!fmpm_muted && !fmpm_audio.failed && i < frames) {
+        float mono[64];
+        uint32_t count = frames - i;
+        if (count > 64)
+            count = 64;
+        count = fmpm_wx_render_count(count);
+        if (fmpm_synth_render(&fmpm_voice, mono, count) != 0) {
+            fmpm_audio.failed = true;
+            break;
+        }
+#if FMPM_FACTORY_EQ
+        fmpm_apply_inserts(mono, count);
+#endif
+#if FMPM_FACTORY_REVERB
+        float stereo[128];
+        fmpm_mix_reverb(mono, stereo, count);
+#else
+        float pan[2];
+        fmpm_pan_gains(&fmpm_voice.performance, pan);
+        float fader = fmpm_insert_fader(&fmpm_voice.performance);
+        if (fmpm_voice.performance.bank == FMPM_CUSTOM_BANK)
+            fader *= (float)factory_send_gains[fmpm_voice.performance.preset.part[0x11] & 127][1] *
+                     (1.0f / 32768.0f);
+#endif
+        for (uint32_t j = 0; j < count; ++j, ++i) {
+            fmpm_audio.gain += (gain - fmpm_audio.gain) * 0.004f;
+#if FMPM_FACTORY_REVERB
+            lr[2 * i] = fmpm_audio_word(stereo[2 * j] * fmpm_audio.gain);
+            lr[2 * i + 1] = fmpm_audio_word(stereo[2 * j + 1] * fmpm_audio.gain);
+#else
+            float direct = (mono[j] * fader) * fmpm_audio.gain;
+            lr[2 * i] = fmpm_audio_word(direct * pan[0]);
+            lr[2 * i + 1] = fmpm_audio_word(direct * pan[1]);
+#endif
+        }
+    }
+    for (; i < frames; ++i)
+        lr[2 * i] = lr[2 * i + 1] = 0;
+    fmpm_publish();
+}
+
+void app_panic(void)
+{
+    /* Used before the platform stops audio for an update or restart. */
+    fmpm_muted = true;
+    fmpm_panic_pending = true;
+}
+
+#include "voice_editor.inc"
+
+static const struct {
+    enum fmpm_page page;
+    const char *name;
+} fmpm_global_pages[] = {
+    {FMPM_WIND, "Wind"},
+#if FM1B_USB_HOST
+    {FMPM_USB, "USB"},
+#endif
+#if FM1B_BLE_CENTRAL
+    {FMPM_PAIR, "Bluetooth MIDI"},
+#endif
+#if FM1B_BT_AUDIO
+    {FMPM_AUDIO_OUTPUT, "Bluetooth audio"},
+#endif
+    {FMPM_DIAGNOSTICS, "Diagnostics"},
+};
+
+enum { WIND_CHANNEL, WIND_INPUT, WIND_CURVE, WIND_LIP, WIND_FIELDS };
+enum { OCTAVE_MIN = -2, OCTAVE_MAX = 2 };
+#if FM1B_BT_AUDIO
+enum { AUDIO_DEVICE, AUDIO_SCAN, AUDIO_CONNECT, AUDIO_RECONNECT, AUDIO_DISCONNECT, AUDIO_OUTPUT, AUDIO_FIELDS };
+#endif
+
+static void fmpm_panel_lights(void)
+{
+    uint32_t dim = 1u << B_HOME, bright = 0;
+    int octave = fmpm_ui.octave;
+    uint32_t octave_available = ((uint32_t)(octave > OCTAVE_MIN) << B_OCTDN) |
+                                ((uint32_t)(octave < OCTAVE_MAX) << B_OCTUP);
+    uint32_t octave_active = ((uint32_t)(octave < 0) << B_OCTDN) | ((uint32_t)(octave > 0) << B_OCTUP);
+    dim |= octave_available;
+    bright |= octave_available & octave_active;
+
+    const uint32_t voice_modes = (1u << B_EDIT) | (1u << B_FX) | (1u << B_ENV) | (1u << B_LFO);
+    const uint32_t select = 1u << B_SEL, save = 1u << B_SAVE;
+    switch (fmpm_ui.page) {
+    case FMPM_HOME:
+        bright |= 1u << B_HOME;
+        dim |= voice_modes | select | save | (1u << B_GLO);
+#if FMPM_DEMO_PLAYBACK
+        dim |= 1u << B_SEQ;
+#endif
+        break;
+    case FMPM_VOICE_EDITOR:
+        bright |= fmpm_editor.group >= EDIT_REVERB ? 1u << B_FX : 1u << B_EDIT;
+        if (fmpm_editor.phase == VOICE_EDITOR_FIELDS) {
+            if (fmpm_editor.group == EDIT_FILTER_EG)
+                bright |= 1u << B_ENV;
+            if (fmpm_editor.group == EDIT_VIBRATO)
+                bright |= 1u << B_LFO;
+        }
+        if (fmpm_editor.phase == VOICE_EDITOR_FIELDS || fmpm_editor.phase == VOICE_EDITOR_MENU)
+            dim |= voice_modes | (fmpm_editor.changed ? save : 0);
+        if (fmpm_editor.phase == VOICE_EDITOR_DESTINATION || fmpm_editor.phase == VOICE_EDITOR_EXIT)
+            dim |= save;
+        if (fmpm_editor.phase == VOICE_EDITOR_MENU || fmpm_editor.phase == VOICE_EDITOR_DESTINATION ||
+            fmpm_editor.phase == VOICE_EDITOR_EXIT)
+            dim |= select;
+        break;
+#if FMPM_DEMO_PLAYBACK
+    case FMPM_DEMOS:
+        bright |= 1u << B_SEQ;
+        dim |= LED_PLAY_GREEN;
+        if (fmpm_display.demo_playing)
+            bright |= LED_PLAY_GREEN;
+        break;
+#endif
+    case FMPM_WIND:
+        dim |= save;
+        bright |= 1u << B_GLO;
+        break;
+    case FMPM_PAIR:
+    case FMPM_GLOBAL:
+    case FMPM_USB:
+        dim |= select;
+        bright |= 1u << B_GLO;
+        break;
+#if FM1B_BT_AUDIO
+    case FMPM_AUDIO_OUTPUT:
+        if (fmpm_bt.field != AUDIO_DEVICE)
+            dim |= select;
+        bright |= 1u << B_GLO;
+        break;
+#endif
+    case FMPM_DIAGNOSTICS:
+        bright |= 1u << B_GLO;
+        break;
+    }
+    uint32_t keys = plat_keys();
+    uint32_t idle_keys = ((1u << NKEYS) - 1u) & ~keys;
+#ifdef PLAT_GLOW_MID
+    plat_lights(bright, keys, dim & ~bright, idle_keys, PLAT_GLOW_MID);
+#else
+    plat_lights(bright, keys, dim & ~bright, idle_keys, 2);
+#endif
+}
+
+static void fmpm_wind_input(int select, int value, uint32_t pressed)
+{
+    static const uint8_t inputs[] = {FMPM_BREATH_CC2, FMPM_BREATH_CC11, FMPM_BREATH_YAMAHA};
+    fmpm_ui.wind_field = (uint8_t)fmpm_menu_step(fmpm_ui.wind_field, select, WIND_FIELDS);
+    if (value) {
+        switch (fmpm_ui.wind_field) {
+        case WIND_CHANNEL:
+            fmpm_ui.channel = fmpm_menu_step(fmpm_ui.channel, value, 16);
+            break;
+        case WIND_INPUT: {
+            unsigned input = fmpm_ui.breath_input == FMPM_BREATH_CC2 ? 0 :
+                fmpm_ui.breath_input == FMPM_BREATH_CC11 ? 1 : 2;
+            fmpm_ui.breath_input = inputs[fmpm_menu_step(input, value, 3)];
+            break;
+        }
+        case WIND_CURVE:
+            fmpm_ui.breath_curve = clamp(fmpm_ui.breath_curve + clamp(value, -32, 32),
+                                        -BREATH_CURVE_LIMIT, BREATH_CURVE_LIMIT);
+            break;
+        case WIND_LIP:
+            fmpm_ui.wx_expand = value > 0;
+            break;
+        }
+        fmpm_ui.save_result = FMPM_SAVE_READY;
+    }
+    if (pressed & (1u << B_SAVE))
+        fmpm_ui.save_pending = true;
+}
+
+void app_input_only(void)
+{
+    uint32_t btn = plat_buttons(), pressed = btn & ~fmpm_ui.buttons;
+    fmpm_ui.buttons = btn;
+    int octave_step = !!(pressed & (1u << B_OCTUP)) - !!(pressed & (1u << B_OCTDN));
+    int octave = clamp(fmpm_ui.octave + octave_step, OCTAVE_MIN, OCTAVE_MAX);
+    if (octave != fmpm_ui.octave) {
+        fmpm_ui.octave = octave;
+        uint32_t lock = plat_lock();
+        fmpm_requests.octave = fmpm_ui.octave;
+        plat_unlock(lock);
+        fmpm_ui.save_result = FMPM_SAVE_READY;
+        fmpm_ui.redraw = true;
+    }
+    enum fmpm_page previous = fmpm_ui.page;
+    if ((previous == FMPM_HOME || previous == FMPM_VOICE_EDITOR) && fmpm_editor_buttons(pressed)) {
+        fmpm_panel_lights();
+        return;
+    }
+    int select = plat_enc(EN_SELECT), program = plat_enc(EN_PRESET), value = plat_enc(EN_K1);
+    bool enter = pressed & (1u << B_SEL);
+    if (pressed & (1u << B_HOME)) {
+        fmpm_ui.page = FMPM_HOME;
+    } else if (pressed & (1u << B_GLO)) {
+        if (previous == FMPM_HOME) {
+            fmpm_ui.page = FMPM_WIND;
+            fmpm_ui.wind_field = WIND_CHANNEL;
+            fmpm_ui.global_item = 0;
+        } else if (previous == FMPM_GLOBAL) {
+            fmpm_ui.page = FMPM_WIND;
+        } else {
+            fmpm_ui.page = FMPM_GLOBAL;
+        }
+#if FMPM_DEMO_PLAYBACK
+    } else if (pressed & (1u << B_SEQ) && previous == FMPM_HOME) {
+        fmpm_ui.page = FMPM_DEMOS;
+#endif
+    }
+
+    int bank_step = 0, program_step = 0;
+    switch (fmpm_ui.page) {
+    case FMPM_HOME:
+        bank_step = select % FMPM_BANK_STEPS + enter;
+        program_step = program;
+        break;
+    case FMPM_GLOBAL:
+        fmpm_ui.global_item = (uint8_t)fmpm_menu_step(fmpm_ui.global_item, select,
+            sizeof(fmpm_global_pages) / sizeof(fmpm_global_pages[0]));
+        if (enter) {
+            fmpm_ui.page = fmpm_global_pages[fmpm_ui.global_item].page;
+            fmpm_ui.pair_event = BTDEV_NONE;
+        }
+        break;
+    case FMPM_WIND:
+        fmpm_wind_input(select, value, pressed);
+        break;
+    case FMPM_USB:
+        if (enter)
+            fmpm_ui.usb_toggle = true;
+        break;
+    case FMPM_PAIR:
+        if (select) {
+            btdev_choose(btdev_pick() + clamp(select, -8, 8));
+            fmpm_ui.pair_event = BTDEV_NONE;
+        }
+        if (enter) {
+            fmpm_ui.pair_event = btdev_save();
+            app_say("Bluetooth MIDI", btdev_word(fmpm_ui.pair_event));
+        }
+        break;
+#if FM1B_BT_AUDIO
+    case FMPM_AUDIO_OUTPUT:
+        fmpm_bt.field = (uint8_t)fmpm_menu_step(fmpm_bt.field, select, AUDIO_FIELDS);
+        if (fmpm_bt.field == AUDIO_DEVICE && value) {
+            int device = clamp(fmpm_bt.device + clamp(value, -8, 8), 0, 15);
+            if (plat_bta_found(device, NULL))
+                fmpm_bt.device = device;
+        } else if (enter && fmpm_bt.field != AUDIO_DEVICE) {
+            if (fmpm_bt.field == AUDIO_SCAN)
+                fmpm_bt.device = 0;
+            fmpm_bt.actions |= 1u << (fmpm_bt.field - 1u);
+        }
+        break;
+#endif
+    default:
+        break;
+    }
+
+#if FMPM_DEMO_PLAYBACK
+    unsigned demo_action = 0;
+    if (fmpm_ui.page == FMPM_DEMOS) {
+        if (select) {
+            fmpm_ui.demo_index = (uint8_t)fmpm_menu_step(fmpm_ui.demo_index, select, DEMO_COUNT);
+            demo_action = 1;
+        }
+        if (pressed & (1u << B_PLAY))
+            demo_action = fmpm_display.demo_playing ? 1 : fmpm_ui.demo_index + 2u;
+    } else if (previous == FMPM_DEMOS) {
+        demo_action = 1;
+    }
+#endif
+    bool wind_changed = fmpm_ui.page == FMPM_WIND && value;
+    if (bank_step || program_step || wind_changed
+#if FMPM_DEMO_PLAYBACK
+        || demo_action
+#endif
+    ) {
+        uint32_t lock = plat_lock();
+#if FMPM_DEMO_PLAYBACK
+        if (demo_action)
+            fmpm_requests.demo_action = (uint8_t)demo_action;
+#endif
+        fmpm_requests.bank_step = (fmpm_requests.bank_step + bank_step) % FMPM_BANK_STEPS;
+        /* Preserve both directions for 128 factory programs and any set of six Custom slots. */
+        fmpm_requests.program_step = (fmpm_requests.program_step + program_step % 1920) % 1920;
+        if (wind_changed) {
+            fmpm_requests.channel = fmpm_ui.channel;
+            fmpm_requests.breath_curve = fmpm_ui.breath_curve;
+            fmpm_requests.breath_input = fmpm_ui.breath_input;
+            fmpm_requests.wx_expand = fmpm_ui.wx_expand;
+        }
+        plat_unlock(lock);
+    }
+    fmpm_ui.redraw |= previous != fmpm_ui.page || select || value || bank_step || program_step || enter;
+    fmpm_panel_lights();
+}
+
+static unsigned fmpm_number(char out[4], unsigned n)
+{
+    unsigned count = 0;
+    if (n >= 100)
+        out[count++] = (char)('0' + n / 100);
+    if (n >= 10)
+        out[count++] = (char)('0' + n / 10 % 10);
+    out[count++] = (char)('0' + n % 10);
+    out[count] = '\0';
+    return count;
+}
+
+void app_say(const char *first, const char *second)
+{
+    char phrase[48];
+    unsigned used = 0;
+    while (*first && used < sizeof(phrase) - 2)
+        phrase[used++] = *first++;
+    if (*second && used < sizeof(phrase) - 2)
+        phrase[used++] = ' ';
+    while (*second && used < sizeof(phrase) - 1)
+        phrase[used++] = *second++;
+    phrase[used] = '\0';
+    ann_say(phrase, 0, ANN_NOW);
+}
+
+#include "panel_lcd.inc"
+
+void app_ui_init(void)
+{
+#ifdef APP_TOUCH
+    touch_on(1);
+#endif
+    fmpm_ui.redraw = true;
+    fmpm_muted = false;
+}
+
+void app_frame(void)
+{
+    app_input_only();
+#if FM1B_BT_AUDIO
+    fmpm_bt_update();
+#endif
+    fmpm_save_custom_voice();
+    if (fmpm_ui.save_pending) {
+        fmpm_ui.save_pending = false;
+        fmpm_save_wind_setup();
+    }
+    if (fmpm_ui.usb_toggle) {
+        fmpm_ui.usb_toggle = false;
+        plat_usb_host(fmpm_ui.usb_state == USBH_OFF);
+    }
+    int usb_state = plat_usb_host_state();
+    if (usb_state != fmpm_ui.usb_state) {
+        fmpm_ui.usb_state = usb_state;
+        fmpm_ui.redraw |= fmpm_ui.page == FMPM_USB;
+    }
+#if FM1B_BLE_CENTRAL
+    btdev_page(fmpm_ui.page == FMPM_PAIR);
+    int devices = btdev_count();
+    if (devices != fmpm_ui.devices) {
+        btdev_choose(btdev_pick());
+        fmpm_ui.devices = devices;
+        fmpm_ui.redraw |= fmpm_ui.page == FMPM_PAIR;
+    }
+    for (int event; (event = btdev_event()) != BTDEV_NONE;) {
+        if (event == BTDEV_CONNECTED || event == BTDEV_NO_ANSWER || event == BTDEV_LOST) {
+            fmpm_ui.pair_event = event;
+            fmpm_ui.redraw |= fmpm_ui.page == FMPM_PAIR;
+        }
+    }
+#endif
+    uint32_t lock = plat_lock();
+    struct fmpm_panel_view view = fmpm_display;
+    bool redraw = fmpm_ui.redraw;
+    fmpm_ui.redraw = false;
+    plat_unlock(lock);
+
+    if (ann_on() && ann_where())
+        app_say("Preset", view.name);
+    ann_tick(plat_ms());
+    uint32_t now = plat_ms();
+    bool stats_changed = false;
+    if (fmpm_ui.page == FMPM_DIAGNOSTICS && (redraw || now - fmpm_ui.audio_stats_at >= 250u)) {
+        uint32_t cpu = plat_cpu_pct(), xruns = plat_xruns();
+        stats_changed = cpu != fmpm_ui.audio_cpu || xruns != fmpm_ui.audio_xruns;
+        fmpm_ui.audio_cpu = cpu;
+        fmpm_ui.audio_xruns = xruns;
+        fmpm_ui.audio_stats_at = now;
+    }
+    bool activity = view.midi_seen && now - view.midi_at < 450u;
+    struct fmpm_panel_view *past = &fmpm_ui.previous;
+    bool patch_changed = view.bank != past->bank || view.program != past->program ||
+                         view.channel != past->channel;
+#if FMPM_DEMO_PLAYBACK
+    if (fmpm_ui.page == FMPM_DEMOS)
+        patch_changed = view.demo_playing != past->demo_playing;
+#endif
+    if (redraw || patch_changed || view.failed != past->failed)
+        fmpm_draw_patch(&view);
+    bool status_changed = redraw || stats_changed || view.port != past->port ||
+                          activity != fmpm_ui.previous_activity;
+    if (status_changed || (view.breath != past->breath && now - fmpm_ui.meter_at >= 32u)) {
+        /* The numeric breath display and meter occupy the first 48 rows. */
+        fmpm_draw_status(&view, activity, status_changed ? 120 : 48);
+        past->breath = view.breath;
+        fmpm_ui.meter_at = now;
+        fmpm_ui.previous_activity = activity;
+    }
+    view.breath = past->breath;
+    *past = view;
+}
+
+#ifdef PLAT_HOST
+int app_expect(const char *what, int *value)
+{
+    if (strcmp(what, "page") == 0)
+        *value = fmpm_ui.page;
+    else if (strcmp(what, "editor_group") == 0)
+        *value = fmpm_editor.group;
+    else if (strcmp(what, "editor_phase") == 0)
+        *value = fmpm_editor.phase;
+    else if (strcmp(what, "custom_extended") == 0)
+        *value = fmpm_custom_extended;
+    else if (strcmp(what, "name_first") == 0)
+        *value = fmpm_display.name[0];
+    else if (strcmp(what, "filter_offset") == 0)
+        *value = fmpm_voice.performance.preset.part[0x18] - 64;
+#if FMPM_FACTORY_REVERB || FMPM_FACTORY_EQ
+    else if (strcmp(what, "editor_fx_profile") == 0)
+        *value = fmpm_editor.effect_profile;
+#endif
+    else if (strcmp(what, "editor_curve_point") == 0)
+        *value = fmpm_editor.curve_point;
+    else if (strcmp(what, "editor_curve_lane") == 0)
+        *value = fmpm_editor.curve_lane;
+    else if (strcmp(what, "editor_value") == 0) {
+        if (fmpm_editor.phase == VOICE_EDITOR_FIELDS && fmpm_editor.group == EDIT_CURVES) {
+            struct fmpm_curve_edit view = {0};
+            fmpm_editor_curve(0, 0, &view);
+            *value = view.value;
+            return view.lanes != 0;
+        }
+        const struct fmpm_editor_parameter *parameter = &fmpm_editor_parameters[fmpm_editor.field];
+        const uint8_t *raw = fmpm_editor.phase == VOICE_EDITOR_FIELDS ? fmpm_editor_value(parameter) : NULL;
+        if (!raw)
+            return 0;
+        *value = fmpm_editor_number(parameter, raw);
+    } else if (strcmp(what, "bank") == 0)
+        *value = fmpm_display.bank;
+#if FMPM_DEMO_PLAYBACK
+    else if (strcmp(what, "demo_playing") == 0)
+        *value = fmpm_display.demo_playing;
+    else if (strcmp(what, "demo_index") == 0)
+        *value = fmpm_ui.demo_index;
+#endif
+    else if (strcmp(what, "program") == 0)
+        *value = fmpm_display.program;
+    else if (strcmp(what, "custom_slots") == 0) {
+        *value = 0;
+        for (unsigned slot = 0; slot < FMPM_CUSTOM_SLOTS; ++slot)
+            *value |= fmpm_custom_slots[slot] ? 1 << slot : 0;
+    } else if (strcmp(what, "custom_save") == 0)
+        *value = fmpm_ui.custom_result;
+    else if (strcmp(what, "note") == 0)
+        *value = fmpm_display.note;
+    else if (strcmp(what, "breath") == 0)
+        *value = fmpm_display.breath;
+    else if (strcmp(what, "breath_cc") == 0)
+        *value = fmpm_audio.breath_input == FMPM_BREATH_CC2 ? BREATH_CC :
+                 fmpm_audio.breath_input == FMPM_BREATH_CC11 ? EXPRESSION_CC : 0;
+    else if (strcmp(what, "breath_curve") == 0)
+        *value = fmpm_audio.breath_curve;
+    else if (strcmp(what, "octave") == 0)
+        *value = fmpm_audio.octave;
+    else if (strcmp(what, "setup_save") == 0)
+        *value = fmpm_ui.save_result;
+    else if (strcmp(what, "expression") == 0)
+        *value = fmpm_voice.performance.sources[EXPRESSION_CC];
+    else if (strcmp(what, "channel_pressure") == 0)
+        *value = fmpm_voice.performance.sources[FMPM_SOURCE_CHANNEL_PRESSURE];
+    else if (strcmp(what, "hold") == 0)
+        *value = fmpm_voice.performance.sources[64];
+    else if (strcmp(what, "cc1") == 0)
+        *value = fmpm_voice.performance.sources[1];
+    else if (strcmp(what, "cc4") == 0)
+        *value = fmpm_voice.performance.sources[4];
+    else if (strcmp(what, "cc13") == 0)
+        *value = fmpm_voice.performance.sources[13];
+    else if (strcmp(what, "cc16") == 0)
+        *value = fmpm_voice.performance.sources[16];
+    else if (strcmp(what, "wx_expand") == 0)
+        *value = fmpm_audio.wx_expand;
+    else if (strcmp(what, "pitch_bend") == 0)
+        *value = (fmpm_voice.performance.sources[98] << 7) | fmpm_voice.performance.sources[99];
+    else if (strcmp(what, "velocity") == 0)
+        *value = fmpm_voice.performance.sources[97];
+#ifdef APP_TOUCH
+    else if (strcmp(what, "raw_velocity") == 0)
+        *value = fmpm_voice.performance.velocity;
+#endif
+    else if (strcmp(what, "channel") == 0)
+        *value = fmpm_display.channel;
+    else if (strcmp(what, "engine_failed") == 0)
+        *value = fmpm_display.failed;
+    else if (strcmp(what, "bend_up") == 0)
+        *value = fmpm_voice.performance.preset.part[0x23] - 64;
+    else if (strcmp(what, "bend_down") == 0)
+        *value = fmpm_voice.performance.preset.part[0x68] - 64;
+    else if (strcmp(what, "glide_time") == 0)
+        *value = fmpm_voice.performance.preset.part[0x61];
+    else if (strcmp(what, "event_key") == 0)
+        *value = fmpm_voice.control.event_key;
+    else if (strcmp(what, "note_fine") == 0)
+        *value = fmpm_voice.control.pitch_base.fine;
+    else if (strcmp(what, "portamento") == 0)
+        *value = fmpm_voice.control.portamento;
+    else if (strcmp(what, "child_glide_time") == 0)
+        *value = fmpm_voice.control.child.time;
+    else if (strcmp(what, "child_glide_active") == 0)
+        *value = fmpm_voice.control.child.active;
+    else if (strcmp(what, "child_glide_rate") == 0)
+        *value = fmpm_voice.control.child.rate;
+    else if (strcmp(what, "delay_lane") == 0)
+        *value = fmpm_voice.control.lane;
+    else if (strcmp(what, "gate") == 0)
+        *value = fmpm_voice.control.gate;
+    else
+        return 0;
+    return 1;
+}
+#endif

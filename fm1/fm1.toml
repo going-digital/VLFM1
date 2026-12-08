@@ -1,0 +1,11 @@
+name = "fmpm"
+title = "VL for FM-1"
+usb_manufacturer = "FMPM"
+usb_product = "VL for FM-1"
+description = "Physical-model synth with two VL70-m factory banks, for MIDI wind controllers and the FM-1 panel keys."
+tags = ["synth"]
+ble = true
+ble_central = true
+usb_host = true
+font_trim = true
+o2 = ["core/*.c"]

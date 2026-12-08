@@ -1,0 +1,123 @@
+name = "fmpm"
+title = "VL for FM-1"
+usb_manufacturer = "FMPM"
+usb_product = "VL for FM-1"
+description = "Physical-model synth with two VL70-m factory banks, for MIDI wind controllers and the FM-1 panel keys."
+tags = ["synth"]
+ble = true
+ble_central = true
+ble_diag = false
+usb_host = true
+font_trim = true
+o2 = ["core/*.c"]
+ram_layout = "packed"
+ble_stack = "own"
+cpu2 = true
+cpu2_stack = 4224
+irq_stack = 5888
+audio_ahead = true
+cache_ram_ways = 0
+input_hz = 2000
+o3 = ["core/dsp.c"]
+o2_cflags = ["-DFMPM_FM1", "-DFMPM_REVERB_PACKED", "-DFMPM_SHARED_EFFECT_HISTORY", "-DFMPM_EXPERIMENTAL_DSP", "-DFMPM_PRESSURE_TABLE", "-DFMPM_PHASER_FLOAT", "-DFMPM_SYMPHONIC_COMPACT_ONLY", "-DFMPM_COMPENSATED_DSP", "-DFMPM_RENDER_PIPELINE", "-DFMPM_TONE_OPTIMISATIONS=1", "-DFMPM_NOISE_WORKER=1", "-DFMPM_Q31_NOISE=1"]
+app_end = 0xB1000
+bt_audio = true
+bt_audio_sim = true
+main_stack = 5632
+bt_audio_jobs = true
+boot_pack = true
+font_pack = true
+crash_history = true
+# DSP and factory asset SHA-256 80b1e2e16720036916d23f797c7632f1e01d4117bf42d07b104207209ace3fc7
+# Bluetooth audio platform SHA-256 11852f9fc3dc705436620a04626e3b5a8c1e1aacb677b058f196bb9275e4e6d0
+# Parallel autonomous breath filters
+# Precompute the first subblock and tighten coefficient snapshots
+# Publish complete noise previews without stalls, reuse the scalar recurrence
+# Arm nonblocking noise previews over USB after the device is ready
+# Publish four-frame previews with exact scalar fallback checkpoints
+# Convert mixed samples on the effects core
+
+# Both exact DSP shortcuts and worker output conversion
+
+# Magnitude-ordered exact TwoSum
+
+# Precalculate mature waveguide taps alongside noise
+
+# Publish each independent long delay tap within the noise batch
+
+# Defer only the pressure output branch and keep feedback on core zero
+
+# Measure physical core occupancy and received USB performance messages
+
+# Include platform callback counters
+
+# Measure the timer ISR time charged to each audio block
+
+# Guarded exact tap interpolation and endpoint shortcuts
+
+# Preview each independent waveguide tap even when its other weight is zero
+
+# Skip silent waveguide and nonlinear stages while preserving persistent state
+
+# Avoid constructing a compensated sum when its floor is already fixed
+
+# Elide the parent and DC filter histories for provably inaudible voice paths
+unity_opt = "z"
+
+# Pre-index the slow coefficient schedule
+
+# Reuse pressure-excitation lookups whenever all their inputs match
+
+# Combine pressure lookup memoization with bounded delay rings
+
+# Resolve stable nonlinear shape lookup indices without full compensation
+
+# Reuse the note's static curve results when polling wind controls
+
+# Cache the reed curve endpoints across continuous input updates
+
+# Prefer speed over size only on the platform refill hot path
+ir_pass = "hot_attributes.py"
+
+
+# Voice editor and effect profile source SHA-256 51cc0d223beb195902763a35483ac229fcb55c0a44b45362f5f0b26126198090
+
+# Resonator and editor data SHA-256 aac2e199ef90d8456a872c3c0432583574f787de3b736472b7cbd605d39b21f7
+
+# Editable chorus clock SHA-256 dc9a5d2be4b5a7ae9d71590122e6a3c707a8310195340ca8d9fb74ca9785528c
+
+# Experimental Custom transition timing source SHA-256 e8a24283ee148b4cc5fe100c13038d9438abd8dd0916a7111301a4bca009e667
+
+# Transition smoother SHA-256 e3c81b6c042fb90f546937d443fd6a38e85de0adcb9b6b3752173f95c503772b
+
+# LCD header source SHA-256 3c051854825c8ebdab575670ecb049f6c189fcbdc9df2674b245a108b8faed1f
+
+# MU2000-calibrated Touch Wah SHA-256 87a023b8350d0c79e6b6b2b7e787c496c4d3554f9c658e822fcda4a6790ae261
+
+# SynHarmo quiet clipping SHA-256 c5e8a008ba3773ad44e2e5a43feecbb1172259abfbef2e4571d804ab387f0f1f
+
+# SynHarmo pre-clip calibration SHA-256 bd3013210c0870b9768b732df1baa3365d74464b352e754b7cefa0cf6ce33122
+
+# SynHarmo full-range effect SHA-256 c98de9c84ec0bd1a2c44b7be1704bbf5cb1fc8f91e3dfc0efb170f7e09c663b1
+
+# FunkyGtr full-range effect SHA-256 1ffb020529e6244eec9082f61fae0e67ad84993af6b6d066258a53644096837e
+
+# Compressor full-range effect SHA-256 d6470c4bfbbe6f758b598c50716883d4143b5716640977d4a4baca243c4ab7ba
+
+# Aural Exciter full-range effect SHA-256 f5be88073ab88b8ff7baea2f71e0319c15c2c7df3ab36fae24903268a34de36f
+
+# Pitch Change full-range effect SHA-256 a73a08e3a409a213806d3be6bf5611eb9f6a1201205646424ce94477dae24921
+
+# Packed HOME LCD font SHA-256 fd755c582ea2d104f67492752720172b7877b3f2a21cebb28585ad0a3fdd62b4
+
+# Corrected MU2000 drive settings and C implementation SHA-256 7b4155ea2cda9a60556fd92b8458e82b150f97eae6f2a05c3e07b942aa0b4935
+
+# Remaining factory drive MEG source SHA-256 290155e32eab9291a3e4e82182331e5808730d3c4285333432a38118b50f419f
+
+# MU2000 Amp Simulator SHA-256 10d5f33f5e52a18db8ed88922a6d54e800d000ffdc9ec992da3bbfff092bc44f
+
+# BassCab MEG register writes SHA-256 b3c93bd31d6a54221d6731b5751ff43c5c64400b40e09a95261a3c5847cdaadd
+
+# Measured BassCab wet normalization SHA-256 bb2798f39ced51c803c6ddedfe99d8e4759299d36aa0f8ccae4e3908a8f6f98e
+
+# Voice editor value labels f4d68eb5af662abe5fc966a78e3b75265177933f1858fdb5465e1c93fe794eb2

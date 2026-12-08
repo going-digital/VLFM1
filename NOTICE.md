@@ -1,0 +1,11 @@
+# Third-party notices
+
+The VLFM1 application and build tools are maintained in this private repository. A project-wide public redistribution license has yet to be selected.
+
+- The 360 MHz platform patch derives from [fm1-base](https://github.com/charlesvestal/fm1-base) and [felucca-bsp](https://github.com/hugelton/felucca-bsp). Keep the original file notices when applying or redistributing changes to those files. Most use MPL 2.0. The [platform patch notices](profiles/360/NOTICE.md) identify the files with other terms and link to full upstream attributions.
+- The large voice-name font uses Atkinson Hyperlegible Mono under the SIL Open Font License. The embedded glyphs retain the [font notice](fm1/home_lcd_font-LICENSE.txt).
+- Optional preset packing uses [Salvador](https://github.com/emmanuel-marty/salvador) as an external encoder. [ZX0](https://github.com/einar-saukas/ZX0) was designed by Einar Saukas. The runtime implements the forward ZX0 v2 format in C.
+- The FM-1 packager uses files from the JieLi AC79 SDK. Obtain them from the SDK checkout identified in the [build instructions](docs/BUILDING.md).
+- Yamaha ROM contents, demo scores, generated lookup data, and Norton Music's Best of the Windlist library are separate local inputs. Keep them under their applicable terms.
+
+Yamaha, VL70-m, M-VAVE, and FM-1 are used to identify compatible instruments and hardware.

@@ -1,0 +1,2383 @@
+--- a/bsp/boards/fm1/fm1_lcd_hw.h
++++ b/bsp/boards/fm1/fm1_lcd_hw.h
+@@ -60,13 +60,15 @@
+ 
+ FM1_INLINE void fm1_lcd_baud(uint32_t b) { FM1_LCD_SPI_BAUD = b; }
+ 
++FM1_INLINE int fm1_lcd_transfer_done(void) { return (FM1_LCD_SPI_CON & 0x8000u) != 0; }
++
+ /* A timeout is counted and reported, and the SPI stays on: callers that init once and ignore the result (fm1-base's
+  * device/lcd.c, loader/ldr_screen.c) go on drawing, as before. Switching it off is fm1_lcd.h's, which re-inits. */
+ static int fm1_lcd_wait(void)
+ {
+     uint32_t n;
+     int rc = 0;
+-    for (n = 0; n < 4000000u && !(FM1_LCD_SPI_CON & 0x8000u); n++)
++    for (n = 0; n < 4000000u && !fm1_lcd_transfer_done(); n++)
+         ;
+     if (n == 4000000u) {
+         fm1_lcd_timeouts++;
+--- a/bsp/chip/fm1_cpu1.h
++++ b/bsp/chip/fm1_cpu1.h
+@@ -103,6 +103,10 @@
+ 
+ static uint8_t fm1_cpu1_on;                     /* started and answering: CPU0 may hand it work */
+ static inline void fm1_cpu1_sync(void) { FM1_CPU1_SYNC(); }   /* a barrier between the cores (a job's own sharing) */
++static inline void fm1_cpu1_pause(void)
++{
++    __asm__ volatile(".rept 32\n nop\n .endr" ::: "memory");
++}
+ static uint8_t fm1_cpu1_gave_up;                /* why it is off (FM1_CPU1_*), 0 = it is not */
+ 
+ /* its faults (fm1_cpu1_fault_c): CPU0 reads count */
+@@ -151,9 +155,12 @@
+     FM1_CPU1_SYNC();
+     for (;;) {
+         uint32_t request = fm1_cpu1_mb.request;
++        if (request == done) {
++            /* No payload is read until a new request is observed. */
++            __asm__ volatile(".rept 64\n nop\n .endr" ::: "memory");
++            continue;
++        }
+         FM1_CPU1_SYNC();
+-        if (request == done)
+-            continue;
+         if (request == done + 1u) {
+             fm1_cpu1_fn fn = fm1_cpu1_mb.fn;
+             uint32_t arg = fm1_cpu1_mb.arg;
+@@ -310,8 +317,8 @@
+ static int fm1_cpu1_wait(void)
+ {
+     uint32_t t0 = fm1_ticks();
++    unsigned polls = 0;
+     for (;;) {
+-        FM1_CPU1_SYNC();
+         if (!fm1_cpu1_on)
+             return -1;
+         if (fm1_cpu1_fault.count) {
+@@ -322,9 +329,13 @@
+             fm1_cpu1_retire(FM1_CPU1_MISREAD);
+             return -1;
+         }
+-        if (fm1_cpu1_mb.complete == fm1_cpu1_mb.request)
++        if (fm1_cpu1_mb.complete == fm1_cpu1_mb.request) {
++            FM1_CPU1_SYNC();
+             return 0;
+-        if ((uint32_t)(fm1_ticks() - t0) >= FM1_CPU1_TIMEOUT_US * FM1_TICKS_PER_US) {
++        }
++        __asm__ volatile(".rept 64\n nop\n .endr" ::: "memory");
++        if ((++polls & 15u) == 0 &&
++            (uint32_t)(fm1_ticks() - t0) >= FM1_CPU1_TIMEOUT_US * FM1_TICKS_PER_US) {
+             fm1_cpu1_retire(FM1_CPU1_LATE);
+             return -1;
+         }
+--- /dev/null
++++ b/bsp/chip/fm1_dsp_fp.h
+@@ -0,0 +1,11 @@
++#ifndef FM1_DSP_FP_H
++#define FM1_DSP_FP_H
++
++/* Pi32v2 rounds the multiplication and addition separately. */
++static inline __attribute__((always_inline)) float fm1_add_product(float sum, float a, float b)
++{
++    __asm__("%0 += %1 * %2 (f)" : "+r"(sum) : "r"(a), "r"(b));
++    return sum;
++}
++
++#endif
+--- a/bsp/chip/fm1_irq.h
++++ b/bsp/chip/fm1_irq.h
+@@ -50,6 +50,8 @@
+ static inline void fm1_icfg_set(uint32_t v) { __asm__ volatile("icfg = %0" ::"r"(v) : "memory"); }
+ static inline void fm1_irq_off(void) { __asm__ volatile("cli" ::: "memory"); }
+ static inline void fm1_irq_on(void) { __asm__ volatile("csync\n\tsti" ::: "memory"); }
++static inline void fm1_soft_irq_raise(unsigned n) { FM1_ILAT_SET = UINT32_C(1) << n; }
++static inline void fm1_soft_irq_ack(unsigned n) { FM1_ILAT_CLR = UINT32_C(1) << n; }
+ static inline uint32_t fm1_cnum(void) { uint32_t v; __asm__ volatile("%0 = cnum" : "=r"(v)); return v; }   /* 0 / 1 */
+ 
+ #define FM1_CRASH_MAGIC 0x43525348u          /* "CRSH" */
+--- a/bsp/chip/fm1_isr.S
++++ b/bsp/chip/fm1_isr.S
+@@ -18,5 +18,7 @@
+ 
+ 	FM1_ISR isr_timer5, fm1_timer5_irq
+ 	FM1_ISR isr_alnk0, fm1_alnk0_irq
++	.weak fm1_usb_live_irq
++	FM1_ISR isr_usb_live, fm1_usb_live_irq
+ 	.weak fm1_spi1_irq
+ 	FM1_ISR isr_spi1, fm1_spi1_irq   /* SPI1's transfer done (fm1-base's SD read ahead); weak: linked only where used */
+--- a/bsp/chip/usb.c
++++ b/bsp/chip/usb.c
+@@ -287,7 +287,19 @@
+ #ifndef FELUCCA_UAC_RING_ATTR
+ #define FELUCCA_UAC_RING_ATTR
+ #endif
+-#if FELUCCA_UAC_DEEP
++#ifndef FELUCCA_UAC_COMPACT_CAPTURE
++#define FELUCCA_UAC_COMPACT_CAPTURE 0
++#endif
++#if FELUCCA_UAC_COMPACT_CAPTURE
++#if !UA_IN_PLAIN || FELUCCA_UAC_48K || FELUCCA_UAC_DEEP
++#error "Compact capture requires plain stereo 44.1 kHz capture"
++#endif
++/* Leave enough queued for a full synth render and short catch-up bursts.
++ * A non-power-of-two ring preserves the synth's SRAM reserve. */
++#define UA_N 768u
++#define UA_PRIME 368u
++#define UA_HI 376u
++#elif FELUCCA_UAC_DEEP
+ #define UA_N 1024u               /* ring, frames (UA_CH samples each: 16-bit, L then R); a power of two */
+ #define UA_DEEP HALF_FRAMES
+ #else
+@@ -297,12 +309,14 @@
+ /* UA_PRIME: the silence ahead of the first rendered frame, the frames in hand when a render starts (a render may
+  * land late: keep a packet and more). UA_HI: the most the ring holds then, for its size. A render landing later than
+  * that runs the ring dry once (a hold, uac_packet), and the frames in hand grow by as much: the next is in time */
++#if !FELUCCA_UAC_COMPACT_CAPTURE
+ #if HALF_FRAMES > 128u           /* 256-frame halves: as X0X measured them */
+ #define UA_PRIME (128u + UA_DEEP)
+ #define UA_HI (160u + UA_DEEP)
+ #else
+ #define UA_PRIME (104u + UA_DEEP)
+ #define UA_HI (128u + UA_DEEP)
++#endif
+ #endif
+ #define UAC_RATE 44100u
+ #if FELUCCA_UAC_48K
+@@ -392,6 +406,46 @@
+ _Static_assert(UA_HI + HALF_FRAMES + UA_MAXF < UA_N, "the ring holds the band, a render and a packet");
+ static uint32_t ua_ring[UA_N] FELUCCA_UAC_RING_ATTR;
+ static volatile uint32_t ua_w, ua_r;
++
++/* In compact mode the second lap makes full and empty distinct without
++ * division. The producer publishes ua_w, and the consumer publishes ua_r. */
++static inline uint32_t ua_plain_advance(uint32_t index, uint32_t frames)
++{
++    uint32_t next = index + frames;
++#if FELUCCA_UAC_COMPACT_CAPTURE
++    if (next >= 2u * UA_N)
++        next -= 2u * UA_N;
++#endif
++    return next;
++}
++
++static inline uint32_t ua_plain_fill(uint32_t write, uint32_t read)
++{
++#if FELUCCA_UAC_COMPACT_CAPTURE
++    if (write < read)
++        write += 2u * UA_N;
++#endif
++    return write - read;
++}
++
++static inline uint32_t ua_plain_slot(uint32_t index)
++{
++#if FELUCCA_UAC_COMPACT_CAPTURE
++    return index < UA_N ? index : index - UA_N;
++#else
++    return index & (UA_N - 1u);
++#endif
++}
++
++static inline uint32_t ua_plain_step(uint32_t slot)
++{
++#if FELUCCA_UAC_COMPACT_CAPTURE
++    return slot + 1u == UA_N ? 0u : slot + 1u;
++#else
++    return (slot + 1u) & (UA_N - 1u);
++#endif
++}
++
+ static uint32_t ep4tx[UA_MAXF] __attribute__((aligned(4)));
+ #define UAC_MAXP16 UAC_MAXP
+ #define UA_ALTS 1u
+@@ -458,7 +512,7 @@
+ #endif
+     uint32_t starts, pkts, frames;               /* frames in packets sent from the ring */
+     uint32_t underruns, overruns, missed;        /* glitches: ring empty (repeat), ring full (drop), no packet ready */
+-#if !UA_IN_PLAIN
++#if !UA_IN_PLAIN || FELUCCA_UAC_COMPACT_CAPTURE
+     uint32_t ovr_pend;                           /* blocks dropped, ring full: overruns once the host takes a packet again
+                                                   * (a gap in its recording); let go when it stalls or the stream changes
+                                                   * (it stopped reading: nothing of a recording lost) */
+@@ -704,7 +758,25 @@
+ static uint8_t midi_in_source[MQ];                    /* 1 USB, 2 TRS */
+ static volatile uint32_t fm1_ms;                    /* also declared by core.h; parser-only host tests */
+ static volatile uint32_t mi_w, mi_r, mo_w, mo_r;
++static volatile uint32_t midi_usb_end;
+ static volatile uint8_t midi_usb_lost;                  /* consume in the app: release USB input owners */
++static void midi_usb_session_ended(void)
++{
++#ifndef FELUCCA_LOADER
++#ifdef FMPM_CUSTOM_USB_RESET
++    FMPM_CUSTOM_USB_RESET();
++#endif
++#ifdef FMPM_VOICE_EDIT_PACKET
++    usb.sx_on = 0;
++#if FELUCCA_OTA
++    sx_collect = 0;
++#endif
++#endif
++    midi_usb_end = mi_w;
++    RING_PUBLISH();
++    midi_usb_lost = 1;
++#endif
++}
+ static uint32_t usb_retry_ms;
+ static int usb_midi_out_ready(void);
+ static volatile uint8_t midi_in_overflow;               /* audio ISR discards a broken stream and releases notes */
+@@ -1414,7 +1486,7 @@
+     uac.flowing = 0;                                    /* ... once the host has taken a packet */
+     uac.queued = 0;
+     uac.wait = 0;
+-#if !UA_IN_PLAIN
++#if !UA_IN_PLAIN || FELUCCA_UAC_COMPACT_CAPTURE
+     uac.ovr_pend = 0;
+ #endif
+     RING_PUBLISH();
+@@ -1646,6 +1718,12 @@
+     case 0x0009:                                        /* SET_CONFIGURATION: 0 or 1 only */
+         if (s[2] > 1u)
+             goto stall;
++        if (usb.config && s[2] == 0)
++            midi_usb_session_ended();
++#ifndef FELUCCA_LOADER
++        if (usb.config != s[2])
++            usb.frame_same = 0;
++#endif
+         usb.config = s[2];
+ #if FELUCCA_MSC
+         if (usb_msc_on) {
+@@ -1900,6 +1978,10 @@
+     if (b >= 0xF8u)
+         return;                                        /* realtime may occur anywhere in SysEx */
+     if ((b & 0x80u) && b != 0xF0u && b != 0xF7u) {
++#ifdef FMPM_CUSTOM_USB_RESET
++        if (usb.sx_on)
++            FMPM_CUSTOM_USB_RESET();
++#endif
+         usb.sx_on = 0;
+ #if FELUCCA_OTA
+         sx_collect = 0;
+@@ -1931,6 +2013,17 @@
+     if (usb.sx_len < sizeof usb.sysex)
+         usb.sysex[usb.sx_len++] = b;
+     if (b == 0xF7) {
++#ifdef FMPM_VOICE_EDIT_PACKET
++        uint32_t edit = FMPM_VOICE_EDIT_PACKET(usb.sysex, usb.sx_len);
++        if (edit) {
++            midi_enqueue(edit, 1u);
++            usb.sx_on = 0;
++#if FELUCCA_OTA
++            sx_collect = 0;
++#endif
++            return;
++        }
++#endif
+         uint32_t i, ok = usb.sx_len == 6u;
+         for (i = 0; ok && i < 6u; i++)
+             ok = usb.sysex[i] == UBOOT_KEY[i];
+@@ -1971,12 +2064,16 @@
+         return;
+     }
+     if (st >= 0x80u && st < 0xF8u) {
++#ifdef FMPM_CUSTOM_USB_RESET
++        if (usb.sx_on)
++            FMPM_CUSTOM_USB_RESET();
++#endif
+         usb.sx_on = 0;                                 /* channel/system common also ends SysEx */
+ #if FELUCCA_OTA
+         sx_collect = 0;
+ #endif
+     }
+-    if (cin == 0xFu && (st == 0xF8u || st == 0xFAu || st == 0xFBu || st == 0xFCu)) {
++    if (cin == 0xFu && (st == 0xF8u || st == 0xFAu || st == 0xFBu || st == 0xFCu || st == 0xFEu)) {
+         midi_enqueue(0xFu | st << 8, 1u);
+         return;
+     }
+@@ -2063,7 +2160,11 @@
+ #if FELUCCA_MIDI_STAMP
+     midi_rx_t = ep1_seen ? ep1_t : usb_peek_t;
+ #endif
++#ifndef FELUCCA_LOADER
++    if (usb.config && !usb.suspended && !ep1_take(ep1rx, n))
++#else
+     if (!ep1_take(ep1rx, n))
++#endif
+         return;                                         /* rx_pend stays: retried next poll */
+ #if FELUCCA_MIDI_STAMP
+     ep1_seen = 0;
+@@ -2536,7 +2637,7 @@
+         return;
+     }
+     if (!uac.go || uac.ring48 != uac.r48) {             /* (re)start: silence ahead, then this render */
+-        uint32_t r = ua_r, i, prime = UA_PRIME;
++        uint32_t r = ua_r, i, slot = ua_plain_slot(r), prime = UA_PRIME;
+         uac.go = 0;
+ #if FELUCCA_UAC_48K
+         uac.ring48 = uac.r48;
+@@ -2547,10 +2648,10 @@
+             rs.w = rs.ph = 0;
+         }
+ #endif
+-        for (i = 0; i < prime; i++)
+-            ua_ring[(r + i) & (UA_N - 1u)] = 0;
++        for (i = 0; i < prime; i++, slot = ua_plain_step(slot))
++            ua_ring[slot] = 0;
+         RING_PUBLISH();
+-        ua_w = r + prime;
++        ua_w = ua_plain_advance(r, prime);
+         RING_PUBLISH();
+         uac.go = 1;
+     }
+@@ -2864,7 +2965,7 @@
+ #if UA_IN_PLAIN
+ static __attribute__((noinline)) void uac_tap(const int32_t *out, uint32_t n)   /* audio ISR: one block, 24-bit as the I2S takes it */
+ {
+-    uint32_t w = ua_w, i;
++    uint32_t w = ua_w, i, slot = ua_plain_slot(w);
+     if (!uac.feed)
+         return;
+ #if FELUCCA_UAC_48K
+@@ -2873,28 +2974,32 @@
+         return;
+     }
+ #endif
+-    if (UA_N - (w - ua_r) < n) {                        /* nobody reads: drop the block */
++    if (UA_N - ua_plain_fill(w, ua_r) < n) {             /* nobody reads: drop the block */
++#if FELUCCA_UAC_COMPACT_CAPTURE
++        ++uac.ovr_pend;                                 /* only a loss if another packet is read */
++#else
+         uac.overruns++;
++#endif
+         return;
+     }
+ #if FELUCCA_UAC_TONE
+     {   /* bench: triangles of period 100 frames instead of the music (L, R in antiphase): every
+          * recorded frame must follow the one before, so a lost or repeated frame shows exactly */
+         static uint32_t ph;
+-        for (i = 0; i < n; i++, ph = ph == 99u ? 0u : ph + 1u) {
++        for (i = 0; i < n; i++, slot = ua_plain_step(slot), ph = ph == 99u ? 0u : ph + 1u) {
+             uint32_t q = ph < 50u ? ph : 100u - ph, q2 = ph < 50u ? 50u - ph : ph - 50u;
+-            ua_ring[(w + i) & (UA_N - 1u)] = (uint32_t)(uint16_t)(int16_t)((int32_t)q * 1000 - 25000) |
+-                                             (uint32_t)(uint16_t)(int16_t)((int32_t)q2 * 1000 - 25000) << 16;
++            ua_ring[slot] = (uint32_t)(uint16_t)(int16_t)((int32_t)q * 1000 - 25000) |
++                            (uint32_t)(uint16_t)(int16_t)((int32_t)q2 * 1000 - 25000) << 16;
+         }
+         (void)out;
+     }
+ #else
+-    for (i = 0; i < n; i++)
+-        ua_ring[(w + i) & (UA_N - 1u)] = (uint32_t)(uint16_t)uac_in16(out[2u * i]) |
+-                                         (uint32_t)(uint16_t)uac_in16(out[2u * i + 1u]) << 16;
++    for (i = 0; i < n; i++, slot = ua_plain_step(slot))
++        ua_ring[slot] = (uint32_t)(uint16_t)uac_in16(out[2u * i]) |
++                        (uint32_t)(uint16_t)uac_in16(out[2u * i + 1u]) << 16;
+ #endif
+     RING_PUBLISH();
+-    ua_w = w + n;
++    ua_w = ua_plain_advance(w, n);
+ }
+ #else
+ static __attribute__((noinline)) void uac_tap(const int32_t *out, uint32_t n)
+@@ -3091,14 +3196,14 @@
+ #if UA_IN_PLAIN
+ static uint32_t uac_packet(uint32_t *d)
+ {
+-    uint32_t n = uac_size(), r, fill, h, k, i;
++    uint32_t n = uac_size(), r, fill, h, k, i, slot;
+     if (!uac.go || uac.ring48 != uac.r48) {             /* not primed (at this rate) yet */
+         for (i = 0; i < n; i++)
+             d[i] = 0;
+         return n;
+     }
+     r = ua_r;
+-    fill = ua_w - r;
++    fill = ua_plain_fill(ua_w, r);
+     RING_PUBLISH();                                     /* the slots after the index */
+     if (fill < uac.fill_lo)
+         uac.fill_lo = fill;
+@@ -3109,8 +3214,8 @@
+     for (i = 0; i < h; i++)
+         d[i] = uac.last;
+     k = fill < n - h ? fill : n - h;
+-    for (i = 0; i < k; i++)
+-        d[h + i] = ua_ring[(r + i) & (UA_N - 1u)];
++    for (i = 0, slot = ua_plain_slot(r); i < k; i++, slot = ua_plain_step(slot))
++        d[h + i] = ua_ring[slot];
+     i = h + k;
+     if (i < n) {                                        /* dry: hold the last frame, UA_HOLD more (above) */
+         uint32_t last = i ? d[i - 1u] : uac.last;
+@@ -3121,7 +3226,7 @@
+     }
+     uac.last = d[n - 1u];
+     RING_PUBLISH();
+-    ua_r = r + k;
++    ua_r = ua_plain_advance(r, k);
+     uac.pkts++;
+     uac.frames += n;
+     return n;
+@@ -3560,7 +3665,7 @@
+         if (uac.wait < 255u && ++uac.wait == FELUCCA_UAC_STALL_POLLS && uac.flowing) {
+             uac.flowing = 0;
+             uac.stalls++;
+-#if !UA_IN_PLAIN
++#if !UA_IN_PLAIN || FELUCCA_UAC_COMPACT_CAPTURE
+             uac.ovr_pend = 0;                           /* (it stopped reading: what was dropped meanwhile lost nothing) */
+ #endif
+         }
+@@ -3570,7 +3675,7 @@
+         if (csr & 0x04u)
+             uac.missed++;                               /* UnderRun: an IN token found nothing queued */
+         uac.flowing = 1;
+-#if !UA_IN_PLAIN
++#if !UA_IN_PLAIN || FELUCCA_UAC_COMPACT_CAPTURE
+         uac.overruns += uac.ovr_pend;                   /* (it reads on: the blocks dropped are a gap in the recording) */
+         uac.ovr_pend = 0;
+ #endif
+@@ -3686,6 +3791,7 @@
+             } else if (++usb.frame_same >= 10u && !usb.suspended) {   /* 100 ms frozen: unplugged / host asleep */
+                 usb.suspended = 1;
+                 usb.frame_stalls++;
++                midi_usb_session_ended();
+             }
+         }
+     }
+@@ -3703,11 +3809,19 @@
+ #endif
+     if (iu & 0x01u) {                                   /* suspend: the bus went idle */
+         usb.suspends++;
++        if (usb.config && !usb.suspended)
++            midi_usb_session_ended();
+         usb.suspended = 1;
+     }
+-    if (iu & 0x02u)                                     /* resume */
++    if (iu & 0x02u) {                                   /* resume */
+         usb.suspended = 0;
++#ifndef FELUCCA_LOADER
++        usb.frame_same = 0;
++#endif
++    }
+     if (iu & 0x04u) {                                   /* bus reset */
++        if (usb.config)
++            midi_usb_session_ended();
+         usb.resets++;
+         sie_index = 0xFFu;
+         sie_wr(S_FADDR, 0);
+--- a/bsp/chip/usb_host.c
++++ b/bsp/chip/usb_host.c
+@@ -335,8 +335,7 @@
+     uh.out_mps = 0;
+     uh.tx_count = 0;
+     mo_r = mo_w;
+-    RING_PUBLISH();
+-    midi_usb_lost = 1;
++    midi_usb_session_ended();
+ }
+ 
+ /* the controller's port as a host with nothing attached yet */
+--- a/bsp/chip/usb_host_desc.h
++++ b/bsp/chip/usb_host_desc.h
+@@ -82,7 +82,7 @@
+     uint32_t cin = pkt & 15u, st = (pkt >> 8) & 0xFFu;
+     pkt &= ~0xF0u;
+     if (cin == 0xFu)
+-        return st == 0xF8u || st == 0xFAu || st == 0xFBu || st == 0xFCu ? pkt : 0u;
++        return st == 0xF8u || st == 0xFAu || st == 0xFBu || st == 0xFCu || st == 0xFEu ? pkt : 0u;
+     if (cin >= 8u && cin <= 0xEu && (st >> 4) == cin && !((pkt >> 16) & 0x80u) &&
+         ((cin == 0xCu || cin == 0xDu) || !(pkt & 0x80000000u)))
+         return pkt;
+--- a/bsp/tests/uac_test.c
++++ b/bsp/tests/uac_test.c
+@@ -1252,6 +1252,35 @@
+ }
+ #endif
+ 
++#if FELUCCA_UAC_COMPACT_CAPTURE
++static void test_capture_overrun_at_stop(void)
++{
++    static int32_t block[2u * HALF_FRAMES];
++    uint32_t before = uac.overruns;
++    for (unsigned resume = 0; resume < 2; ++resume) {
++        usb_start();
++        setup(0x00, 9, 1, 0);
++        setup(0x01, 11, 1, UAC_AS_IF);
++        uac_service();
++        regs[4][17] = 0;                                /* The computer starts reading. */
++        uac_service();
++        uac_render_start();
++        assert(uac_capturing());
++        uac_tap(block, HALF_FRAMES);
++        uac_tap(block, HALF_FRAMES);
++        assert(uac.ovr_pend == 1 && uac.overruns == before);
++        if (resume) {
++            regs[4][17] = 0;                            /* A further packet makes the gap observable. */
++            uac_service();
++            assert(uac.ovr_pend == 0 && uac.overruns == before + 1);
++        }
++        setup(0x01, 11, 0, UAC_AS_IF);
++        assert(uac.ovr_pend == 0 && uac.overruns == before + resume);
++    }
++    puts("USB capture reports a full-ring gap when the host reads on and clears pending frames at stop: OK");
++}
++#endif
++
+ int main(void)
+ {
+ #if TEST_MEM
+@@ -1259,6 +1288,9 @@
+     mem_lend();
+ #endif
+     test_descriptors();
++#if FELUCCA_UAC_COMPACT_CAPTURE
++    test_capture_overrun_at_stop();
++#endif
+ #if TEST_HC
+     test_stream(1, 1);                                  /* silence (resampled) is silence */
+     test_hc_all();
+--- a/bt/br/sbc/sbc_dct.h
++++ b/bt/br/sbc/sbc_dct.h
+@@ -27,6 +27,15 @@
+ 
+ #include "sbc_enc_func_declare.h"
+ 
++static inline int32_t fm1_sbc_mul_q15(int32_t a, int32_t b)
++{
++    /* The coefficient fits in 16 bits. Split the signal so the result is
++     * exactly the signed 64-bit product shifted right by 15. */
++    uint32_t high = (uint32_t)a * (uint32_t)(b >> 15);
++    int32_t low = a * (int32_t)((uint32_t)b & 0x7fffu);
++    return (int32_t)(high + (uint32_t)(low >> 15));
++}
++
+ #if (SBC_ARM_ASM_OPT == TRUE)
+ #define SBC_MULT_32_16_SIMPLIFIED(s16In2, s32In1, s32OutLow) \
+   {                                                          \
+@@ -43,7 +52,7 @@
+ s32OutLow=(int32_t)((int32_t)(s16In2)*(int32_t)(s32In1>>15));
+ */
+ #define SBC_MULT_32_16_SIMPLIFIED(s16In2, s32In1, s32OutLow) \
+-  s32OutLow = (int32_t)(((int64_t)(s16In2) * (int64_t)(s32In1)) >> 15);
++  s32OutLow = fm1_sbc_mul_q15((s16In2), (s32In1));
+ #if (SBC_IS_64_MULT_IN_IDCT == TRUE)
+ #define SBC_MULT_32_32(s32In2, s32In1, s32OutLow)          \
+   {                                                        \
+--- a/bt/br/uECC.c
++++ b/bt/br/uECC.c
+@@ -371,6 +371,11 @@
+ #if !asm_mult || (uECC_SQUARE_FUNC && !asm_square) || \
+     (uECC_SUPPORTS_secp256k1 && (uECC_OPTIMIZATION_LEVEL > 0) && \
+         ((uECC_WORD_SIZE == 1) || (uECC_WORD_SIZE == 8)))
++static __attribute__((noinline)) uECC_dword_t fm1_uecc_product(uECC_word_t a, uECC_word_t b)
++{
++    return (uECC_dword_t)a * b;
++}
++
+ static void muladd(uECC_word_t a,
+                    uECC_word_t b,
+                    uECC_word_t *r0,
+@@ -402,7 +407,7 @@
+     *r1 += (p1 + (*r0 < p0));
+     *r2 += ((*r1 < p1) || (*r1 == p1 && *r0 < p0));
+ #else
+-    uECC_dword_t p = (uECC_dword_t)a * b;
++    uECC_dword_t p = fm1_uecc_product(a, b);
+     uECC_dword_t r01 = ((uECC_dword_t)(*r1) << uECC_WORD_BITS) | *r0;
+     r01 += p;
+     *r2 += (r01 < p);
+@@ -484,7 +489,7 @@
+     *r1 += (p1 + (*r0 < p0));
+     *r2 += ((*r1 < p1) || (*r1 == p1 && *r0 < p0));
+ #else
+-    uECC_dword_t p = (uECC_dword_t)a * b;
++    uECC_dword_t p = fm1_uecc_product(a, b);
+     uECC_dword_t r01 = ((uECC_dword_t)(*r1) << uECC_WORD_BITS) | *r0;
+     *r2 += (p >> (uECC_WORD_BITS * 2 - 1));
+     p *= 2;
+--- /dev/null
++++ b/device/a2dp_feed.h
+@@ -0,0 +1,29 @@
++#if BA_KEEP
++/* In a steady stream the worker has finished both frames from the last
++ * render. Pack the new PCM directly into those slots. Startup, disconnect
++ * and a partially filled frame use the regular Bluetooth feed. */
++static int own_bta_keep_block(const int32_t *pcm, uint32_t frames)
++{
++    if (!pcm || frames != BA_KEEP * BT_SBC_SAMPLES_PER_FRAME || !ba_keep_on || !ba_live ||
++        ba_pcm_cnt || ba_keep_n != BA_KEEP || ba_keep_done.v != BA_KEEP ||
++        ba.stage != BA_AV_READY || ba.paused || !ba.ch[BA_CH_MEDIA].dcid ||
++        bti.mode != BTI_M_CONN || bti_st.phase != BTI_INQ_RUN || bp.stopping)
++        return 0;
++    for (unsigned k = 0; k < frames; k += 32u) {
++        ba_qavg += ((int32_t)((bp_mq.w - bp_mq.r) << 8) - (int32_t)ba_qavg) >> 9;
++        if (!k)
++            ba_keep_flush();
++        int16_t *out = ba_keep_pcm[k / BT_SBC_SAMPLES_PER_FRAME] + 2u * (k % BT_SBC_SAMPLES_PER_FRAME);
++        for (unsigned i = 0; i < 2u * 32u; ++i) {
++            int32_t value = (*pcm++ + 128) >> 8;
++            out[i] = (int16_t)(value < -32768 ? -32768 : value > 32767 ? 32767 : value);
++        }
++        if ((k + 32u) % BT_SBC_SAMPLES_PER_FRAME == 0) {
++            BA_SYNC();
++            ba_keep_n++;
++        }
++    }
++    return 1;
++}
++#endif
++
+--- /dev/null
++++ b/device/a2dp_refill.h
+@@ -0,0 +1,28 @@
++/* The previous render is already queued for SBC. A muted DMA half needs
++ * one clear on output transition. Repeating the copy would use refill time. */
++#if FM1B_BT_AUDIO && FM1B_AUDIO_AHEAD
++static uint32_t audio_commit_bluetooth(uint32_t half, int mute)
++{
++    static unsigned muted;
++    unsigned bit = 1u << half;
++    if (!mute) {
++        muted &= ~bit;
++        return audio_commit(half);
++    }
++    if (muted & bit)
++        return fm1_audio_free_half() == half && !(fm1_audio_pending() & FM1_AUDIO_HALF);
++
++    volatile int32_t *dst = &abuf[half * HALF_WORDS];
++    uint32_t flags = irq_save();
++    uint32_t ok = fm1_audio_free_half() == half && !(fm1_audio_pending() & FM1_AUDIO_HALF);
++    if (ok) {
++        for (unsigned i = 0; i < HALF_WORDS; ++i)
++            dst[i] = 0;
++        ok = fm1_audio_free_half() == half && !(fm1_audio_pending() & FM1_AUDIO_HALF);
++        if (ok)
++            muted |= bit;
++    }
++    irq_restore(flags);
++    return ok;
++}
++#endif
+--- a/device/audio_commit.c
++++ b/device/audio_commit.c
+@@ -8,17 +8,23 @@
+  * tests/audio_commit_test.c, which gives it the DMA's state and the interrupt enable over a simulated chip. */
+ static int32_t aside[HALF_WORDS] __attribute__((aligned(4)));   /* (in SRAM: in the cache RAM the audio came out with
+                                                      * tones at 1/4 and 1/8 of the rate, a cache line's pattern) */
+-static uint32_t audio_commit(uint32_t half)        /* 1 copied, 0 late (nothing written) */
++static uint32_t audio_commit_samples(uint32_t half, const int32_t *pcm)
+ {
+     volatile int32_t *dst = &abuf[half * HALF_WORDS];
+     uint32_t ie = fm1_icfg() & 0x200u, ok = 0, i;   /* (icfg bit 9: the global enable) */
+     fm1_irq_off();
+     if (fm1_audio_free_half() == half && !(fm1_audio_pending() & FM1_AUDIO_HALF)) {
++        const uint32_t mask = test_speaker_mask;
+         for (i = 0; i < HALF_WORDS; i++)
+-            dst[i] = aside[i];
++            dst[i] = pcm ? (int32_t)((uint32_t)pcm[i] & mask) : 0;
+         ok = fm1_audio_free_half() == half && !(fm1_audio_pending() & FM1_AUDIO_HALF);
+     }
+     if (ie)
+         fm1_irq_on();
+     return ok;
+ }
++
++static uint32_t audio_commit(uint32_t half)        /* 1 copied, 0 late (nothing written) */
++{
++    return audio_commit_samples(half, aside);
++}
+--- a/device/bt_own.c
++++ b/device/bt_own.c
+@@ -123,6 +123,9 @@
+ static struct { uint32_t pkt; uint16_t ts; } own_in[IQ];
+ #endif
+ static volatile uint32_t oi_w, oi_r, oi_lost;
++static volatile uint32_t own_loss_end[2];
++static volatile uint8_t own_loss_pending[2];
++static uint32_t own_stale_packets[2];
+ static volatile uint8_t own_role;                 /* 0 none, 1 a computer connected to us, 2 we to a device */
+ static volatile uint32_t own_events;              /* ble_app_state calls (the main loop logs what changed) */
+ 
+@@ -148,6 +151,12 @@
+     (void)last_ts;
+ #endif
+     if (oi_w - oi_r >= IQ) {
++        unsigned cin = pkt & 15u;
++        if (cin >= 8u && cin <= 14u && own_role) {
++            unsigned link = own_role == 2u;
++            own_loss_end[link] = oi_w;
++            own_loss_pending[link] = 1;
++        }
+         oi_lost++;
+         return;
+     }
+@@ -364,14 +373,38 @@
+         own_held(0);
+     }
+ #endif
+-    while (oi_r != oi_w) {                        /* MIDI in, to radio.c's rings (and its clock smoothing) */
++    if (own_loss_pending[0] || own_loss_pending[1]) {
++        uint32_t flags = irq_save();
++        for (unsigned link = 0; link < 2; ++link) {
++            if (!own_loss_pending[link])
++                continue;
++            uint32_t pending = own_loss_end[link] - oi_r;
++            own_stale_packets[link] = pending <= IQ ? pending : 0;
++            own_loss_pending[link] = 0;
++            ble_report_input_loss(link);
++        }
++        irq_restore(flags);
++    }
++    while (oi_r != oi_w) {
++        uint32_t packet = own_in[oi_r % IQ].pkt;
++        unsigned link = (packet & 0x10u) != 0;
++        if (own_loss_pending[link])
++            break;
++        if (!own_stale_packets[link]) {
+ #if FM1B_BLE_MIDI_TIME
+-        ble_midi_receive_at(own_in[oi_r % IQ].pkt, own_in[oi_r % IQ].t24);
+-#else
+-        ble_midi_receive(own_in[oi_r % IQ].pkt, own_in[oi_r % IQ].ts);
+-#endif
++            if (bi_w - bi_r >= BQ)
++                break;
++            ble_midi_receive_at(packet, own_in[oi_r % IQ].t24);
++#else
++            if (bi_w - bi_r >= BQ && !ble_uses_transport_queue(packet))
++                break;
++            ble_midi_receive(packet, own_in[oi_r % IQ].ts);
++#endif
++        }
+         RING_PUBLISH();
+         oi_r++;
++        own_stale_packets[0] -= own_stale_packets[0] != 0;
++        own_stale_packets[1] -= own_stale_packets[1] != 0;
+     }
+     for (l = 0; l < BLINKS; l++)
+         if (ble_midi_connected(l))
+--- a/device/bt_own_audio.c
++++ b/device/bt_own_audio.c
+@@ -180,6 +180,8 @@
+     irq_restore(f);
+ }
+ 
++#include "a2dp_feed.h"
++
+ /* ---- the render's output (main_fm1.c render_block, the audio interrupt): 24-bit in int32 -> 16-bit for the SBC
+  * encoder, a block of REND_FRAMES in pieces (o 0: silence, the app's app_bt_frames). 1: it streams (the FM-1's own
+  * output is muted then) */
+@@ -188,6 +190,10 @@
+     int32_t q[2u * 32u];
+     uint32_t i, k, m;
+     int on = 0;
++#if BA_KEEP
++    if (own_bta_keep_block(o, n))
++        return 1;
++#endif
+     for (k = 0; k < n; k += m) {
+         m = n - k > 32u ? 32u : n - k;
+         for (i = 0; i < 2u * m; i++)
+--- /dev/null
++++ b/device/dry_demo_refill.h
+@@ -0,0 +1,214 @@
++/* Foreground demo rendering stages PCM. The audio interrupt feeds the DAC
++ * and the USB capture ring on the same clock when recording. */
++#include "dry_pcm.h"
++
++static bool dry_demo_can_queue(bool capture)
++{
++    return !radio_quiet && (capture || !uac.alt)
++#if FELUCCA_UAC_OUT
++        && !uo.alt
++#endif
++#if FM1B_BT_AUDIO
++        && !bta_streamed && plat_bta_state() != PLAT_BTA_STREAMING
++#endif
++        ;
++}
++
++static void dry_demo_capture(int32_t *pcm)
++{
++    if (!pcm) {
++        memset(aside, 0, sizeof aside);
++        pcm = aside;
++    }
++    const uint32_t pos = master_pos;
++    const uint32_t gain = APP_GAIN(pos);
++    uac_render_start();
++    for (unsigned offset = 0; offset < HALF_FRAMES; offset += REND_FRAMES)
++        uac_mix(pcm + 2u * offset, REND_FRAMES, gain, pos, uac_full != 0, usb_play_q12);
++}
++
++/* Live playback has drained before a demo can arm. Its two PCM slots can
++ * extend the demo queue without taking space from the score's effects. */
++static uint32_t *dry_demo_slot(unsigned cursor)
++{
++    unsigned offset = cursor % demo_pcm_capacity;
++    unsigned tail_words = (unsigned)(demo_pcm_end - demo_pcm_base);
++    return offset < tail_words ? demo_pcm_base + offset :
++           (uint32_t *)usb_live_pcm[(offset - tail_words) / HALF_WORDS];
++}
++
++static bool dry_demo_arm(uint32_t now)
++{
++    const bool wet = !fmpm_test_bypass_output_effects;
++    const bool capture = wet && uac.alt;
++    if (fmpm_requests.demo_action < 2 || fmpm_demo.cursor || !dry_demo_can_queue(capture))
++        return false;
++    dry_demo.capture = capture;
++    fmpm_demo_wet_conflict = false;
++    fmpm_demo_wet_lease = wet;
++    /* The Jazz Sax score uses 25,728 words across Early Ref 2 and its
++     * reverb. Keep room for the outgoing preset and let the existing
++     * history-capacity guard reject an unexpected configuration. */
++    const unsigned jazz_demo_action = 2u + 4u;
++    const unsigned history = fmpm_requests.demo_action == jazz_demo_action ?
++                             JAZZ_DEMO_HISTORY_WORDS : DEMO_WET_HISTORY_WORDS;
++    fmpm_demo_wet_history = history;
++    demo_pcm_base = fmpm_output_memory.dry_pcm + (wet ? history : 0);
++    demo_pcm_capacity = wet ? EFFECT_POOL_SAMPLES - history : DRY_PCM_CAPACITY;
++    if (wet)
++        demo_pcm_capacity -= demo_pcm_capacity % HALF_WORDS;
++    demo_pcm_end = demo_pcm_base + demo_pcm_capacity;
++    if (capture)
++        demo_pcm_capacity += USB_LIVE_BLOCKS * HALF_WORDS;
++    dry_demo.write = dry_demo.read = 0;
++    dry_demo.armed_at = now;
++    dry_demo.prime_us = dry_demo.empty = dry_demo.played = dry_demo.produced = 0;
++    dry_demo.low_water = UINT32_MAX;
++    dry_demo.finished = dry_demo.playing = false;
++    test_demo_active = true;
++    test_demo_us = 0;
++    dry_demo.active = true;
++    return true;
++}
++
++static bool dry_demo_render_next(void)
++{
++    if (!dry_demo.active || dry_demo.finished)
++        return false;
++    unsigned write = dry_demo.write;
++    if (fmpm_requests.demo_action == 1 || fmpm_panic_pending) {
++        /* Stop drops queued demo audio. The ISR restores the selected
++         * preset after releasing the effect-pool lease. */
++        uint32_t flags = irq_save();
++        dry_demo.read = write;
++        dry_demo.finished = true;
++        irq_restore(flags);
++        return false;
++    }
++    if (!dry_demo_can_queue(dry_demo.capture)) {
++        /* Finish the available PCM, then resume at the same score position
++         * with the new output route and the full effect pool. */
++        dry_demo.finished = true;
++        return false;
++    }
++    const bool wet = fmpm_demo_wet_lease;
++    if (demo_pcm_capacity - (write - dry_demo.read) < HALF_WORDS + !wet)
++        return false;
++    /* Restore the tone state before the last queued block reaches the ISR.
++     * Recall only invalidates the effects. The handoff may initialize their
++     * history once it has released the queue's lease. */
++    if (wet && fmpm_demo.cursor &&
++        !fmpm_demo.remaining && fmpm_demo.due <= fmpm_demo.elapsed) {
++        fmpm_demo_stop();
++        dry_demo.finished = true;
++        return false;
++    }
++    uint32_t *destination = dry_demo_slot(write);
++    /* Wet packets have a fixed stride and never cross the ring end.
++     * Render straight into the reserved slot and publish it afterwards. */
++    render_block_mode(wet ? (int32_t *)destination : aside, dry_demo.capture);
++    if (fmpm_demo_wet_conflict) {
++        /* Use the full history on the next render. Never queue a block
++         * whose effects could not acquire their history. */
++        fmpm_restart_effects();
++        dry_demo.finished = true;
++        return false;
++    }
++    unsigned packet = wet ? HALF_WORDS : dry_pcm_pack(destination, aside);
++    uint32_t flags = irq_save();
++    dry_demo.produced++;
++    dry_demo.write = write + packet;
++    dry_demo.finished = !fmpm_demo.cursor;
++    irq_restore(flags);
++    return true;
++}
++
++static void dry_demo_pump(void)
++{
++    unsigned limit = fmpm_demo_wet_lease ? 32u : 16u;
++    for (unsigned block = 0; block < limit; ++block) {
++        if (!dry_demo_render_next())
++            break;
++        /* Let the PCM producer continue through a dense passage while
++         * still polling for transport commands every four audio blocks. */
++        if (fmpm_demo_wet_lease && (block & 3u) == 3u)
++            app_input_only();
++    }
++    fmpm_demo_meter_defer = fmpm_demo_wet_lease &&
++                            dry_demo.produced - dry_demo.played <= 4;
++}
++
++static bool dry_demo_copy(unsigned half, uint32_t *packet)
++{
++    if (!packet || fmpm_demo_wet_lease)
++        return audio_commit_samples(half, (const int32_t *)packet);
++    if (!test_speaker_mask)
++        return audio_commit_samples(half, NULL);
++    uint32_t flags = irq_save();
++    bool ok = fm1_audio_free_half() == half && !(fm1_audio_pending() & FM1_AUDIO_HALF);
++    if (ok) {
++        dry_pcm_unpack(packet, &abuf[half * HALF_WORDS], test_speaker_mask);
++        ok = fm1_audio_free_half() == half && !(fm1_audio_pending() & FM1_AUDIO_HALF);
++    }
++    irq_restore(flags);
++    return ok;
++}
++
++static void dry_demo_commit(unsigned half, uint32_t now, uint32_t gap)
++{
++    unsigned read = dry_demo.read;
++    unsigned queued = dry_demo.write - read;
++    if (!dry_demo.playing &&
++        (demo_pcm_capacity - queued < HALF_WORDS + !fmpm_demo_wet_lease || dry_demo.finished)) {
++        dry_demo.playing = true;
++        dry_demo.prime_us = (now - dry_demo.armed_at) / FM1_TICKS_PER_US;
++        test_demo_start_ticks = now;
++    }
++
++    uint32_t *packet = NULL;
++    if (dry_demo.playing && queued) {
++        packet = dry_demo_slot(read);
++        unsigned frames = dry_demo.produced - dry_demo.played;
++        if (frames < dry_demo.low_water && !dry_demo.finished)
++            dry_demo.low_water = frames;
++    } else if (dry_demo.playing && !dry_demo.finished) {
++        dry_demo.empty++;
++        ++audio_xruns;
++        ++fm1b_dbg.late;
++        ++test_refill_late;
++        test_late_at = now / FM1_TICKS_PER_US;
++        test_late_gap = gap;
++        test_last_late_us = fm1b_dbg.last_us;
++    }
++
++    unsigned periods = (gap + (HALF_FRAMES * 500000u / FS)) / (HALF_FRAMES * 1000000u / FS);
++    if (periods > 1) {
++        unsigned dropped = periods - 1u;
++        test_dma_wrap += dropped;
++        test_refill_late += dropped;
++        audio_xruns += dropped;
++        fm1b_dbg.late += dropped;
++    }
++    if (dry_demo.capture && !radio_quiet)
++        dry_demo_capture((int32_t *)packet);
++    if (!dry_demo_copy(half, packet)) {
++        ++audio_xruns;
++        ++fm1b_dbg.late;
++        ++test_commit_late;
++        test_commit_at = now / FM1_TICKS_PER_US;
++        test_commit_gap = gap;
++    }
++    if (packet) {
++        dry_demo.played++;
++        read += fmpm_demo_wet_lease ? HALF_WORDS : *packet >> 8;
++        dry_demo.read = read;
++    }
++    if (dry_demo.finished && read == dry_demo.write) {
++        test_demo_us = (now - test_demo_start_ticks) / FM1_TICKS_PER_US;
++        test_demo_active = false;
++        dry_demo.active = false;
++        fmpm_demo_wet_lease = false;
++        capture_at_commit = dry_demo.capture && uac.alt;
++        render_block_mode(aside, capture_at_commit);
++    }
++}
+--- /dev/null
++++ b/device/dry_pcm.h
+@@ -0,0 +1,164 @@
++/* Exact packet formats for interleaved signed PCM24. Never discard a bit
++ * to fit a packet. A block that cannot use signed 16-bit deltas is stored raw. */
++enum { DRY_STEREO, DRY_MONO, DRY_STEREO_DELTA, DRY_MONO_DELTA, DRY_MONO_ESCAPE };
++static const unsigned dry_pcm_words[] = {
++    [DRY_STEREO] = 1u + 2u * HALF_FRAMES,
++    [DRY_MONO] = 1u + HALF_FRAMES,
++    [DRY_STEREO_DELTA] = 2u + HALF_FRAMES,
++    [DRY_MONO_DELTA] = 2u + HALF_FRAMES / 2u,
++};
++_Static_assert(HALF_FRAMES % 2u == 0, "packed PCM deltas are paired");
++
++static uint32_t *dry_pcm_step(uint32_t *p)
++{
++    return p + 1 == demo_pcm_end ? demo_pcm_base : p + 1;
++}
++
++static void dry_pcm_put(uint32_t **p, uint32_t word)
++{
++    **p = word;
++    *p = dry_pcm_step(*p);
++}
++
++static uint32_t dry_pcm_get(uint32_t **p)
++{
++    uint32_t word = **p;
++    *p = dry_pcm_step(*p);
++    return word;
++}
++
++static int32_t dry_pcm_delta(uint32_t word)
++{
++    return (int32_t)(word & 0xffffu) - (int32_t)((word & 0x8000u) << 1);
++}
++
++static void dry_pcm_halfword(uint32_t **p, uint32_t *held, unsigned index, uint16_t word)
++{
++    if (index & 1u)
++        dry_pcm_put(p, *held | (uint32_t)word << 16);
++    else
++        *held = word;
++}
++
++static uint16_t dry_pcm_next_halfword(uint32_t **p, uint32_t *held, unsigned index)
++{
++    if (index & 1u)
++        return (uint16_t)(*held >> 16);
++    *held = dry_pcm_get(p);
++    return (uint16_t)*held;
++}
++
++static void dry_pcm_pack_escape(uint32_t *p, const int32_t *pcm)
++{
++    unsigned index = 0;
++    uint32_t held = 0;
++    dry_pcm_put(&p, (uint32_t)pcm[0]);
++    for (unsigned i = 2; i < HALF_WORDS; i += 2) {
++        int32_t delta = pcm[i] - pcm[i - 2];
++        if ((uint32_t)(delta + 32767) <= 65534u) {
++            dry_pcm_halfword(&p, &held, index++, (uint16_t)delta);
++        } else {
++            dry_pcm_halfword(&p, &held, index++, 0x8000u);
++            dry_pcm_halfword(&p, &held, index++, (uint16_t)pcm[i]);
++            dry_pcm_halfword(&p, &held, index++, (uint16_t)((uint32_t)pcm[i] >> 16));
++        }
++    }
++    if (index & 1u)
++        dry_pcm_put(&p, held);
++}
++
++static unsigned dry_pcm_pack(uint32_t *p, const int32_t *pcm)
++{
++    bool mono = pcm[0] == pcm[1];
++    unsigned escapes = 0;
++    for (unsigned i = 2; i < HALF_WORDS; i += 2) {
++        int32_t left = pcm[i] - pcm[i - 2];
++        mono &= pcm[i] == pcm[i + 1];
++        escapes += (uint32_t)(left + 32767) > 65534u;
++    }
++    bool fits = escapes == 0;
++    if (!mono && fits)
++        for (unsigned i = 3; i < HALF_WORDS; i += 2)
++            fits &= (uint32_t)(pcm[i] - pcm[i - 2] + 32768) <= UINT16_MAX;
++    unsigned mode = fits ? (mono ? DRY_MONO_DELTA : DRY_STEREO_DELTA) :
++                           (mono ? DRY_MONO : DRY_STEREO);
++    unsigned words = dry_pcm_words[mode];
++    if (mode == DRY_MONO && escapes + dry_pcm_words[DRY_MONO_DELTA] < words) {
++        words = escapes + dry_pcm_words[DRY_MONO_DELTA];
++        dry_pcm_put(&p, (words << 8) | DRY_MONO_ESCAPE);
++        dry_pcm_pack_escape(p, pcm);
++        return words;
++    }
++    dry_pcm_put(&p, (words << 8) | mode);
++    if (mode == DRY_MONO_DELTA) {
++        dry_pcm_put(&p, (uint32_t)pcm[0]);
++        for (unsigned i = 2; i < HALF_WORDS; i += 4) {
++            uint32_t word = (uint16_t)(pcm[i] - pcm[i - 2]);
++            if (i + 2 < HALF_WORDS)
++                word |= (uint32_t)(uint16_t)(pcm[i + 2] - pcm[i]) << 16;
++            dry_pcm_put(&p, word);
++        }
++    } else if (mode == DRY_STEREO_DELTA) {
++        dry_pcm_put(&p, (uint32_t)pcm[0]);
++        dry_pcm_put(&p, (uint32_t)pcm[1]);
++        for (unsigned i = 2; i < HALF_WORDS; i += 2) {
++            uint32_t word = (uint16_t)(pcm[i] - pcm[i - 2]) |
++                            (uint32_t)(uint16_t)(pcm[i + 1] - pcm[i - 1]) << 16;
++            dry_pcm_put(&p, word);
++        }
++    } else {
++        unsigned step = mono ? 2u : 1u;
++        for (unsigned i = 0; i < HALF_WORDS; i += step)
++            dry_pcm_put(&p, (uint32_t)pcm[i]);
++    }
++    return words;
++}
++
++static void dry_pcm_unpack(uint32_t *p, volatile int32_t *dst, uint32_t mask)
++{
++    unsigned mode = dry_pcm_get(&p) & 255u;
++    if (mode == DRY_MONO_ESCAPE) {
++        unsigned index = 0;
++        uint32_t held = 0, sample = dry_pcm_get(&p);
++        dst[0] = dst[1] = (int32_t)(sample & mask);
++        for (unsigned i = 2; i < HALF_WORDS; i += 2) {
++            uint16_t delta = dry_pcm_next_halfword(&p, &held, index++);
++            if (delta != 0x8000u) {
++                sample += (uint32_t)dry_pcm_delta(delta);
++            } else {
++                sample = dry_pcm_next_halfword(&p, &held, index++);
++                sample |= (uint32_t)dry_pcm_next_halfword(&p, &held, index++) << 16;
++            }
++            dst[i] = dst[i + 1] = (int32_t)(sample & mask);
++        }
++    } else if (mode == DRY_MONO_DELTA) {
++        uint32_t left = dry_pcm_get(&p);
++        dst[0] = dst[1] = (int32_t)(left & mask);
++        for (unsigned i = 2; i < HALF_WORDS; i += 4) {
++            uint32_t packed = dry_pcm_get(&p);
++            left += (uint32_t)dry_pcm_delta(packed);
++            dst[i] = dst[i + 1] = (int32_t)(left & mask);
++            if (i + 2 < HALF_WORDS) {
++                left += (uint32_t)dry_pcm_delta(packed >> 16);
++                dst[i + 2] = dst[i + 3] = (int32_t)(left & mask);
++            }
++        }
++    } else if (mode == DRY_STEREO_DELTA) {
++        uint32_t left = dry_pcm_get(&p), right = dry_pcm_get(&p);
++        dst[0] = (int32_t)(left & mask);
++        dst[1] = (int32_t)(right & mask);
++        for (unsigned i = 2; i < HALF_WORDS; i += 2) {
++            uint32_t packed = dry_pcm_get(&p);
++            left += (uint32_t)dry_pcm_delta(packed);
++            right += (uint32_t)dry_pcm_delta(packed >> 16);
++            dst[i] = (int32_t)(left & mask);
++            dst[i + 1] = (int32_t)(right & mask);
++        }
++    } else {
++        for (unsigned i = 0; i < HALF_WORDS; i += 2) {
++            uint32_t left = dry_pcm_get(&p), right = mode == DRY_MONO ? left : dry_pcm_get(&p);
++            dst[i] = (int32_t)(left & mask);
++            dst[i + 1] = (int32_t)(right & mask);
++        }
++    }
++}
+--- a/device/main_fm1.c
++++ b/device/main_fm1.c
+@@ -15,6 +15,9 @@
+ #define FS 44100u
+ #define REND_FRAMES HALF_FRAMES             /* app_render's frames per call */
+ static int32_t abuf[2u * HALF_WORDS] __attribute__((aligned(4)));
++/* The speaker starts enabled. The diagnostic command can mute the final
++ * DAC copy while the renderer and USB tap continue at normal gain. */
++static volatile uint32_t test_speaker_mask = UINT32_MAX;
+ 
+ #define DBG_MAGIC 0x44424731u                       /* "DBG1": read with `fm1t memr` */
+ struct fm1b_dbg {
+@@ -57,12 +60,52 @@
+ void plat_bta_job_keep(int on) { (void)on; }
+ uint32_t plat_bta_job_inline(void) { return 0; }
+ #endif
+-static void render_block(int32_t *o)                /* ALNK0: one half, measured */
++extern uint32_t fmpm_test_tone_ticks, fmpm_test_worker_ticks, fmpm_test_wait_ticks;
++extern uint32_t fmpm_test_breath_midi, fmpm_test_bend_midi;
++static uint32_t test_calls, test_total, test_usb, test_nested;
++static uint32_t test_dma_wrap, test_demo_us, test_demo_start_ticks;
++static bool test_demo_active;
++static uint32_t test_refill_late, test_commit_late, test_previous_us, test_last_late_us;
++static uint32_t test_late_at, test_late_gap, test_commit_at, test_commit_gap;
++#if FM1B_AUDIO_AHEAD && FMPM_DEMO_PLAYBACK && FMPM_FACTORY_DELAY
++#define FMPM_DRY_QUEUE 1
++static uint32_t *demo_pcm_base, *demo_pcm_end;
++static unsigned demo_pcm_capacity;
++static struct {
++    /* Main publishes write after rendering the entire block. The DAC ISR
++     * advances read only after trying to commit that block to DMA. */
++    volatile unsigned write, read, played, produced;
++    volatile bool active, finished;
++    bool playing, capture;
++    uint32_t armed_at, prime_us, low_water, empty;
++} dry_demo;
++/* A capture session that uses the demo queue can continue tapping the
++ * staged block at DAC time after the queue releases its history. */
++static bool capture_at_commit;
++enum { USB_LIVE_BLOCKS = 2 };
++static int32_t usb_live_pcm[USB_LIVE_BLOCKS][HALF_WORDS];
++#endif
++#if FM1B_CPU_396
++#define FM1_CLOCK_TRIAL_MAGIC UINT32_C(0x39334d46)
++static volatile struct { uint32_t magic, check; } clock_trial_token __attribute__((section(".noinit")));
++static uint8_t clock_trial_active, clock_trial_requested;
++static uint32_t clock_trial_started;
++
++static bool consume_clock_trial(void)
++{
++    bool armed = clock_trial_token.magic == FM1_CLOCK_TRIAL_MAGIC &&
++                 clock_trial_token.check == ~FM1_CLOCK_TRIAL_MAGIC;
++    clock_trial_token.magic = 0;
++    clock_trial_token.check = 0;
++    return armed;
++}
++#endif
++static void render_block_mode(int32_t *o, bool defer_usb)
+ {
+     uint32_t t0 = fm1_ticks(), us, budget = HALF_FRAMES * 1000000u / FS;
+     fm1b_dbg.in_audio = 1;
+ #if FELUCCA_UAC
+-    if (!radio_quiet)                                 /* (USB audio's code is in the flash too: none while the radio
++    if (!defer_usb && !radio_quiet)                    /* (USB audio's code is in the flash too: none while the radio
+                                                      * calibrates, when a fetch can come back corrupted; a CTL-1 crashed
+                                                      * so, returning to a garbled address, 0.6 s into each start) */
+         uac_render_start();
+@@ -87,10 +130,11 @@
+             } else {
+                 app_render(o + 2u * k, REND_FRAMES, full ? 4096u : gain);
+             }
+-            if (radio_quiet)
++            if (radio_quiet || defer_usb)
+                 continue;
+-            uac_mix(o + 2u * k, REND_FRAMES, gain, master_pos, full, usb_play_q12);   /* the USB
+-                                                     * recording, then the computer's audio, then MASTER if full */
++            uint32_t usb_start = fm1_ticks();
++            uac_mix(o + 2u * k, REND_FRAMES, gain, master_pos, full, usb_play_q12);
++            test_usb += fm1_ticks() - usb_start;
+ #if FM1B_BT_AUDIO
+ #ifdef APP_BT_FRAMES
+             bta_streamed = (uint8_t)own_bta_feed(app_bt_frames(o + 2u * k, REND_FRAMES), REND_FRAMES);   /* (the app's
+@@ -98,15 +142,36 @@
+ #else
+             bta_streamed = (uint8_t)own_bta_feed(o + 2u * k, REND_FRAMES);
+ #endif
++#if !FM1B_AUDIO_ASIDE || !FM1B_AUDIO_AHEAD
+             if (bta_streamed) {                     /* Bluetooth audio streams: the FM-1's own output muted */
+                 uint32_t i;
+                 for (i = 0; i < 2u * REND_FRAMES; i++)
+                     o[2u * k + i] = 0;
+             }
+ #endif
+-        }
+-    }
++#endif
++        }
++    }
++#if FMPM_DEMO_PLAYBACK
++    bool demo_active = fmpm_demo.cursor != NULL;
++    if (
++#if FMPM_DRY_QUEUE
++        !dry_demo.active &&
++#endif
++        demo_active != test_demo_active) {
++        uint32_t now = fm1_ticks();
++        if (demo_active) {
++            test_demo_start_ticks = now;
++            test_demo_us = 0;
++        } else {
++            test_demo_us = (now - test_demo_start_ticks) / FM1_TICKS_PER_US;
++        }
++        test_demo_active = demo_active;
++    }
++#endif
+     us = (fm1_ticks() - t0) / FM1_TICKS_PER_US;
++    test_total += us;
++    ++test_calls;
+ #ifdef APP_OVERLOAD
+     if (us > budget * 9u / 10u)
+         app_overload();                             /* over 90 % of its time: the app sheds what it can */
+@@ -123,6 +188,11 @@
+     fm1b_dbg.in_audio = 0;
+ }
+ 
++static inline void render_block(int32_t *o)
++{
++    render_block_mode(o, false);
++}
++
+ #ifndef FM1B_AUDIO_ASIDE
+ #define FM1B_AUDIO_ASIDE 0                          /* fm1.toml audio_aside = true: 1 */
+ #endif
+@@ -134,30 +204,117 @@
+                                                      * FM1B_AUDIO_ASIDE 0 (the default): straight into the DMA's half */
+ #endif
+ 
++#if FM1B_AUDIO_ASIDE
++#include "a2dp_refill.h"
++#endif
++
++#if FMPM_DRY_QUEUE
++#include "dry_demo_refill.h"
++#include "usb_live_refill.h"
++#endif
++
+ void fm1_alnk0_irq(void)                            /* via isr_alnk0 (hal/fm1_isr.S) */
+ {
++    uint32_t entered = fm1_ticks();
+     uint8_t p = fm1_audio_pending();
+     fm1_audio_ack_aux(p);
+     if (p & FM1_AUDIO_HALF) {
+         uint32_t half = fm1_audio_free_half();
++        uint32_t gap = (entered - test_previous_us) / FM1_TICKS_PER_US;
++        test_previous_us = entered;
+ #if FM1B_AUDIO_ASIDE && FM1B_AUDIO_AHEAD
+         uint32_t ok;
+-        static uint8_t behind;                      /* (renders in a row that ran past their half) */
++        static uint8_t consecutive_pending;
+         fm1_audio_ack_half();
+-        ok = audio_commit(half);                    /* the block rendered last time */
+-        render_block(aside);                        /* the next: one running past its half leaves the next half
+-                                                     * pending, served as soon as this returns (a block's worth of
+-                                                     * latency for a render up to two halves long) */
++#if FMPM_DRY_QUEUE
++        if (dry_demo.active) {
++            dry_demo_commit(half, entered, gap);
++            return;
++        }
++        if (usb_live.active) {
++            usb_live_commit(half, entered, gap);
++            return;
++        }
++        if (capture_at_commit && !uac.alt)
++            capture_at_commit = false;
++        if (capture_at_commit && !radio_quiet)
++            dry_demo_capture(aside);
++#endif
++#if FM1B_BT_AUDIO
++        ok = audio_commit_bluetooth(half, bta_streamed);
++#else
++        ok = audio_commit(half);
++#endif
++#if FMPM_DRY_QUEUE
++        if (ok && dry_demo_arm(entered)) {
++            if (dry_demo.capture && !capture_at_commit)
++                dry_demo_capture(NULL);
++            consecutive_pending = 0;
++            return;
++        }
++        if (ok && usb_live_can_queue()) {
++            consecutive_pending = 0;
++            usb_live_start();
++            return;
++        }
++#endif
++#if FMPM_DRY_QUEUE
++        render_block_mode(aside, capture_at_commit);
++#else
++        render_block(aside);
++#endif
+         if (fm1_audio_pending() & FM1_AUDIO_HALF) {
+-            if (++behind >= 2u) {                   /* (two in a row: that half dropped, as without the lookahead,
+-                                                     * so the main loop gets its time; without this it starved) */
+-                fm1_audio_ack_half();
+-                behind = 0;
+-                fm1b_dbg.late++;
+-                audio_xruns++;
++            bool wrapped = fm1_audio_free_half() == half;
++            unsigned max_pending = 2u;
++#if FMPM_DEMO_PLAYBACK
++            /* The demo renderer can recover a brief burst of dense score
++             * events. Still yield to the foreground under sustained load. */
++            if (fmpm_demo.cursor)
++                max_pending = 16u;
++#if FMPM_NOISE_WORKER
++            else if (fmpm_live_tone_schedule())
++                max_pending = 4u;
++#endif
++#endif
++#if FM1B_CPU_396
++            if (clock_trial_active && max_pending < 4u)
++                max_pending = 4u;
++#endif
++#if FM1B_BT_AUDIO
++            if (bta_streamed)
++                consecutive_pending = 0;
++            else
++#endif
++                ++consecutive_pending;
++            /* A DMA lap loses the earlier half. Keep the newest request
++             * pending when the demo can still refill it. Under prolonged
++             * overload, give the foreground its turn and account for both
++             * elapsed halves when a lap also forces a drop. */
++            bool yield = consecutive_pending >= max_pending;
++            if (wrapped || yield) {
++                bool acknowledge = true;
++                unsigned skipped = 1u;
++#if FMPM_DEMO_PLAYBACK
++                if (fmpm_demo.cursor) {
++                    acknowledge = !wrapped || yield || bta_streamed;
++                    skipped += wrapped && acknowledge;
++                    fmpm_demo_skip_output(skipped * HALF_FRAMES);
++                }
++#endif
++                if (acknowledge) {
++                    fm1_audio_ack_half();
++                    consecutive_pending = 0;
++                }
++                fm1b_dbg.late += skipped;
++                audio_xruns += skipped;
++                test_refill_late += skipped;
++                test_dma_wrap += wrapped;
++                test_last_late_us = fm1b_dbg.last_us;
++                test_late_at = entered / FM1_TICKS_PER_US;
++                test_late_gap = gap;
+             }
+         } else
+-            behind = 0;
++            consecutive_pending = 0;
+         if (!ok) {
+ #elif FM1B_AUDIO_ASIDE
+         uint32_t ok;
+@@ -174,6 +331,9 @@
+ #endif
+             fm1b_dbg.late++;                         /* the DMA moved on while we rendered */
+             audio_xruns++;
++            ++test_commit_late;
++            test_commit_at = entered / FM1_TICKS_PER_US;
++            test_commit_gap = gap;
+         }
+     }
+ }
+@@ -185,6 +345,9 @@
+     for (i = 0; i < 2u * HALF_WORDS; i++)
+         abuf[i] = 0;
+     fm1_audio_init(abuf, HALF_WORDS, isr_alnk0, 3);
++#if FMPM_DRY_QUEUE
++    fm1_irq_attach(FM1_IRQ_SOFT0 + USB_LIVE_SOFT_IRQ, isr_usb_live, 2);
++#endif
+ }
+ 
+ static void audio_silence(void)                     /* IRQs off (flash erase): the DMA would loop stale audio */
+@@ -215,6 +378,8 @@
+ void fm1_timer5_irq(void)
+ {
+     static uint32_t sub, t5_prev;
++    uint32_t started = fm1_ticks();
++    const uint8_t nested = fm1b_dbg.in_audio;
+     fm1_timer5_ack();
+     {
+         uint32_t now = fm1_ticks(), gap = (now - t5_prev) / FM1_TICKS_PER_US;
+@@ -306,6 +471,8 @@
+             fm1_ms++;
+         }
+     }
++    if (nested)
++        test_nested += fm1_ticks() - started;
+ }
+ extern void isr_timer5(void);
+ 
+@@ -511,7 +678,7 @@
+ #else
+ #define DS_REQUEST(p, n) 0
+ #endif
+-#if FM1B_BLE
++
+ static char *log_dec(char *b, uint32_t v)            /* v in decimal at b; the end */
+ {
+     char t[10];
+@@ -524,7 +691,6 @@
+         *b++ = t[--n];
+     return b;
+ }
+-#endif
+ 
+ /* a readout for development over USB-MIDI: F0 7D 4C 47 F7 ("LG") asks; the answer is one frame per line,
+  * F0 7D 4C 47 <ASCII> F7: the last crash (count, vector, pc, rets, sp, uptime), the crash history kept in flash (its
+@@ -558,12 +724,171 @@
+     f[n++] = 0xF7;
+     ota_wire_send(f, n);
+ }
++static void log_audio_timing(char *line)
++{
++    uint32_t flags = irq_save();
++    uint32_t peak_us = fm1b_dbg.max_us;
++    uint32_t xruns = audio_xruns;
++    fm1b_dbg.max_us = 0;
++    uint32_t n = test_calls;
++    uint32_t nested = test_nested;
++    test_nested = 0;
++    uint32_t values[] = {test_total, fmpm_test_tone_ticks / FM1_TICKS_PER_US,
++        fmpm_test_worker_ticks / FM1_TICKS_PER_US, fmpm_test_wait_ticks / FM1_TICKS_PER_US,
++        test_usb / FM1_TICKS_PER_US, fmpm_test_breath_midi, fmpm_test_bend_midi};
++    test_calls = test_total = test_usb = 0;
++    fmpm_test_tone_ticks = fmpm_test_worker_ticks = fmpm_test_wait_ticks = 0;
++    fmpm_test_breath_midi = fmpm_test_bend_midi = 0;
++    irq_restore(flags);
++    if (n) {
++        memcpy(line, "timing n ", 9);
++        char *end = log_dec(line + 9, n);
++        for (unsigned i = 0; i < 7; ++i) {
++            *end++ = ' ';
++            end = log_dec(end, i < 5 ? values[i] / n : values[i]);
++        }
++        *end = 0;
++        log_line_send(line);
++        memcpy(line, "nested average-us ", 18);
++        *log_dec(line + 18, nested / FM1_TICKS_PER_US / n) = 0;
++        log_line_send(line);
++    }
++    memcpy(line, "audio peak-us ", 14);
++    char *end = log_dec(line + 14, peak_us);
++    memcpy(end, " xruns ", 7);
++    end = log_dec(end + 7, xruns);
++    *end = '\0';
++    log_line_send(line);
++    memcpy(line, "audio build ", 12);
++    hexs(line + 12, FM1B_BUILD);
++    log_line_send(line);
++}
++
+ static int log_frame(const uint8_t *p, uint32_t n)
+ {
+-    char b[48], *q;
++    char b[98], *q;
+     int k;
+     if (n < 3u || p[0] != 0x7Du || p[1] != 0x4Cu || p[2] != 0x47u)
+         return 0;
++    if (n == 4 && p[3] == 2) {
++        memcpy(b, "clock actual-kHz ", 17);
++        *log_dec(b + 17, fm1_clock_khz()) = 0;
++        log_line_send(b);
++        log_line_send("end");
++        return 1;
++    }
++    if ((n == 4 || (n == 5 && p[4] <= 1)) && p[3] == 5) {
++        if (n == 5)
++            test_speaker_mask = p[4] ? 0u : UINT32_MAX;
++        uint32_t dac_signal = 0;
++        for (unsigned i = 0; i < sizeof abuf / sizeof abuf[0]; ++i)
++            dac_signal |= (uint32_t)abuf[i];
++        log_line_send(test_speaker_mask ? "speaker muted 0" :
++                      dac_signal ? "speaker muted 1 dma-zero 0" : "speaker muted 1 dma-zero 1");
++        log_line_send("end");
++        return 1;
++    }
++#if FMPM_DEMO_PLAYBACK
++    if (n == 5 && p[3] == 7 && p[4] > 0 && p[4] <= DEMO_COUNT && !fmpm_demo.cursor) {
++        fmpm_ui.demo_index = p[4] - 1u;
++        fmpm_ui.page = FMPM_DEMOS;
++        fmpm_ui.redraw = true;
++        log_line_send("demo selected");
++        log_line_send("end");
++        return 1;
++    }
++#endif
++#if FMPM_FACTORY_REVERB && FMPM_DEMO_PLAYBACK
++    if ((n == 4 || (n == 5 && p[4] <= 1u)) && p[3] == 10u) {
++        uint32_t flags = irq_save();
++        if (n == 5 && !fmpm_demo.cursor
++#if FMPM_DRY_QUEUE
++            && !dry_demo.active
++#endif
++        )
++            fmpm_test_bypass_output_effects = p[4] != 0;
++        bool bypassed = fmpm_test_bypass_output_effects;
++        uint32_t batches = fmpm_test_dry_batches;
++        irq_restore(flags);
++        memcpy(b, bypassed ? "output fx off " : "output fx on  ", 14u);
++        *log_dec(b + 14, batches) = 0;
++        log_line_send(b);
++        log_line_send("end");
++        return 1;
++    }
++#endif
++#if FMPM_DRY_QUEUE
++    if (n == 4 && p[3] == 15) {
++        memcpy(b, "USB recovered ", 14);
++        *log_dec(b + 14, usb_live_recovered) = 0;
++        log_line_send(b);
++        log_line_send("end");
++        return 1;
++    }
++    if (p[3] == 14u && n == 4) {
++        log_line_send(fmpm_demo_wet_conflict ? "demo buffer history conflict" : "normal demo buffer");
++        log_line_send("end");
++        return 1;
++    }
++    if (n == 4 && p[3] == 11u) {
++        uint32_t flags = irq_save();
++        unsigned values[] = {dry_demo.produced, dry_demo.played, dry_demo.empty,
++                             dry_demo.prime_us, dry_demo.low_water, dry_demo.active};
++        irq_restore(flags);
++        char *out = b;
++        *out++ = 'Q';
++        for (unsigned i = 0; i < sizeof values / sizeof values[0]; ++i) {
++            *out++ = ' ';
++            out = log_dec(out, values[i]);
++        }
++        *out = 0;
++        log_line_send(b);
++        log_line_send("end");
++        return 1;
++    }
++#endif
++    if (n == 4 && p[3] == 3) {
++        uint32_t flags = irq_save();
++        uint32_t v[] = {test_refill_late, test_commit_late, test_last_late_us,
++            test_late_at, test_late_gap, test_commit_at, test_commit_gap,
++            fm1_micros(), uac.alt, uac.pkts, uac.frames, uac.missed, uac.overruns,
++            uac.underruns, uac.stalls, uac.starts, test_dma_wrap, test_demo_us, test_demo_active,
++#if FMPM_DEMO_PLAYBACK
++            fmpm_ui.demo_index + 1u
++#else
++            0u
++#endif
++        };
++        irq_restore(flags);
++        static const uint8_t bounds[] = {0, 7, 12, 16, 20};
++        for (unsigned group = 0; group + 1 < sizeof bounds; ++group) {
++            unsigned start = bounds[group];
++            unsigned end = bounds[group + 1];
++            char *out = b;
++            *out++ = 'R'; *out++ = '0' + group;
++            for (unsigned i = start; i < end; ++i) {
++                *out++ = ' ';
++                out = log_dec(out, v[i]);
++            }
++            *out = 0;
++            log_line_send(b);
++        }
++        char *out = b;
++        *out++ = 'S';
++        for (unsigned stack = 0; stack < 3; ++stack) {
++            *out++ = ' ';
++            out = log_dec(out, (uint32_t)plat_stack_left(stack));
++        }
++        *out = 0;
++        log_line_send(b);
++        log_line_send("end");
++        return 1;
++    }
++    log_audio_timing(b);
++    if (n == 4 && p[3] == 1) {
++        log_line_send("end");
++        return 1;
++    }
+     if (fm1_crash.magic == FM1_CRASH_MAGIC) {
+         const uint32_t v[6] = {fm1_crash.count, fm1_crash.vec, fm1_crash.pc, fm1_crash.rets, fm1_crash.sp,
+                                fm1_crash.uptime_ms};
+@@ -1183,6 +1508,51 @@
+ }
+ #endif
+ 
++#if FM1B_CPU_396
++/* This command is offered only in the running diagnostic app. A normal
++ * boot or any reboot after the trial returns to the stock clock. */
++static bool clock_trial_frame(const uint8_t *p, uint32_t n)
++{
++    static const uint8_t trial[] = {0x7Du, 0x4Cu, 0x47u, '3', '9', '6'};
++    static const uint8_t stock[] = {0x7Du, 0x4Cu, 0x47u, '3', '6', '0'};
++    if (n != sizeof trial)
++        return false;
++    if (!memcmp(p, trial, sizeof trial)) {
++        if (!clock_trial_active) {
++            log_line_send("clock trial armed");
++            clock_trial_requested = 1;
++        }
++        return true;
++    }
++    if (!memcmp(p, stock, sizeof stock)) {
++        if (clock_trial_active) {
++            log_line_send("clock trial ending");
++            clock_trial_requested = 2;
++        }
++        return true;
++    }
++    return false;
++}
++
++static void clock_trial_restart(bool arm)
++{
++    app_panic();
++    fm1_audio_stop();
++    fm1_delay_ms(20);
++    usb_detach();
++    fm1_delay_ms(30);
++    radio_clean_exit();
++    bootguard.pending = 0;
++    (void)irq_save();
++    fm1_clock_restore();
++    if (arm) {
++        clock_trial_token.check = ~FM1_CLOCK_TRIAL_MAGIC;
++        clock_trial_token.magic = FM1_CLOCK_TRIAL_MAGIC;
++    }
++    fm1_reboot();
++}
++#endif
++
+ /* an update (the upgrade command, F0 22 24 35 7F F7) or the soft key's UBOOT from the host begins, in the app's main
+  * loop: the app stops cleanly first (APP_UPDATE_BEGIN: its transport stopped, its notes and MIDI let go), before
+  * anything is staged or erased and before the restart. Asked once per pass until the app says it is done, and no
+@@ -1379,15 +1749,17 @@
+     stats_keep();                                   /* the debug stats' queue into the flash, a crash's snapshot
+                                                      * (dbgstats.c): beside it, for the same reasons */
+ #endif
++#if FM1B_CPU_396
++    bool clock_trial_armed = consume_clock_trial();
++#endif
+     if (safe_mode)
+         safe_main();                                /* never returns */
+ #if FM1B_CPU_396
+-    {                                               /* fm1.toml cpu_clock = 396: PLL1 24 / 12 * 297 = 594 MHz, the
+-                                                     * system clock 2/3 of it (JieLi's top, not for mass production);
+-                                                     * after safe mode's choice, so two hung starts start at 360. The
+-                                                     * resets put the stock clock back first (felucca-bsp fm1_sys.h) */
++    if (clock_trial_armed) {
+         uint32_t f = irq_save();
+         fm1_clock_pll1(297u);
++        clock_trial_active = 1;
++        clock_trial_started = fm1_ms;
+         irq_restore(f);
+     }
+ #endif
+@@ -1463,6 +1835,11 @@
+         }
+ #endif
+         fm1_wdt_feed();
++#if FMPM_DRY_QUEUE
++        dry_demo_pump();
++        if (usb_live.active && usb_live.write - usb_live.read < USB_LIVE_BLOCKS)
++            fmpm_demo_meter_defer = true;
++#endif
+ #if FELUCCA_USB_HOST
+         usb_host_task(fm1_ms);                      /* the host's mode change and connecting (plat_usb_host) */
+ #endif
+@@ -1515,7 +1892,11 @@
+             const uint8_t *p;
+             uint32_t n;
+             took = 0;
+-            if (ota_frame_get(&p, &n) && (ann_frame(p, n, fm1_ms) || log_frame(p, n) || CL_REQUEST(p, n) ||
++            if (ota_frame_get(&p, &n) && (ann_frame(p, n, fm1_ms) ||
++#if FM1B_CPU_396
++                                          clock_trial_frame(p, n) ||
++#endif
++                                          log_frame(p, n) || CL_REQUEST(p, n) ||
+                                           DS_REQUEST(p, n) || remote_frame(p, n)
+ #if FM1B_WIFI
+                                           || wifi_frame(p, n)
+@@ -1546,6 +1927,12 @@
+ #endif
+ #if FM1B_COMPANION
+         comp_step();                                /* the companion: what a watched parameter did */
++#endif
++#if FM1B_CPU_396
++        if (clock_trial_active && fm1_ms - clock_trial_started >= 180000u)
++            clock_trial_requested = 2;
++        if (clock_trial_requested && update_ready())
++            clock_trial_restart(clock_trial_requested == 1);
+ #endif
+         if (usb.ota_req && update_ready()) {        /* (the app stopped cleanly first, or its time is up) */
+             usb.ota_req = 0;
+@@ -1563,7 +1950,7 @@
+             if (flash_ok)
+                 ota_session();                      /* returns only if nothing was committed */
+ #if FM1B_CPU_396
+-            {                                       /* (nothing installed: back to cpu_clock's) */
++            if (clock_trial_active) {               /* (nothing installed: resume an active trial) */
+                 uint32_t f = irq_save();
+                 fm1_clock_pll1(297u);
+                 irq_restore(f);
+--- a/device/midi_uart.c
++++ b/device/midi_uart.c
+@@ -29,11 +29,26 @@
+ static uint32_t um_peek_t, um_now;   /* the last peek's t; the stamp of the byte the parser has */
+ #endif
+ 
++static volatile uint32_t midi_trs_end;
++static volatile uint8_t midi_trs_lost;
++
++static void uart_midi_stream_lost(void)
++{
++    midi_trs_end = mi_w;
++    RING_PUBLISH();
++    midi_trs_lost = 1;
++}
++
+ static int um_put(uint32_t pkt)                    /* into midi_in_q (usb.c): 0 = full */
+ {
+-    if (mi_w - mi_r >= MQ)
++    if (mi_w - mi_r >= MQ) {
++        if (((pkt >> 8) & 0xffu) < 0xf0u)
++            uart_midi_stream_lost();
+         return 0;
+-    midi_in_q[mi_w % MQ] = pkt | 0x10u;           /* cable 1: from the jack */
++    }
++    uint32_t at = mi_w % MQ;
++    midi_in_source[at] = 2u;                 /* USB session cleanup needs the true source. */
++    midi_in_q[at] = pkt | 0x10u;           /* cable 1: from the jack */
+ #if FELUCCA_MIDI_STAMP
+     midi_in_t24[mi_w % MQ] = um_now;
+ #endif
+@@ -73,10 +88,14 @@
+ 
+ static uint32_t um_len(uint32_t s) { return (s & 0xE0u) == 0xC0u ? 1u : 2u; }   /* Cx Dx: 1, else 2 */
+ 
++#ifdef FMPM_VOICE_EDIT_PACKET
++static uint8_t trs_voice_edit[10], trs_voice_edit_used;
++#endif
++
+ static void um_byte(uint32_t b)
+ {
+     if (b >= 0xF8u) {                              /* real time: any time, keeps running status */
+-        if (b == 0xF8u || b == 0xFAu || b == 0xFBu || b == 0xFCu) {
++        if (b == 0xF8u || b == 0xFAu || b == 0xFBu || b == 0xFCu || b == 0xFEu) {
+             if (um_put(0xFu | b << 8))
+                 um.msgs++;
+             else
+@@ -84,6 +103,19 @@
+         }
+         return;
+     }
++#ifdef FMPM_VOICE_EDIT_PACKET
++    if (b == 0xF0u) {
++        trs_voice_edit[0] = (uint8_t)b;
++        trs_voice_edit_used = 1;
++    } else if (um.sysex && trs_voice_edit_used < sizeof trs_voice_edit && (b < 0x80u || b == 0xF7u)) {
++        trs_voice_edit[trs_voice_edit_used++] = (uint8_t)b;
++        if (b == 0xF7u) {
++            uint32_t packet = FMPM_VOICE_EDIT_PACKET(trs_voice_edit, trs_voice_edit_used);
++            if (packet && !um_put(packet))
++                um.drops++;
++        }
++    }
++#endif
+     if (b & 0x80u) {
+         um.sysex = b == 0xF0u;
+         um.st = b < 0xF0u ? (uint8_t)b : 0;        /* system common / SysEx end running status */
+@@ -112,6 +144,7 @@
+ {
+     um.pend += n;
+     if (um.pend > UM_RING) {                       /* the DMA lapped us: wait for a whole new status */
++        uart_midi_stream_lost();
+         um.drops += um.pend - UM_RING;
+         um.rd = (um.rd + um.pend - UM_RING) & (UM_RING - 1u);
+         um.pend = UM_RING;
+--- a/device/plat_fm1.c
++++ b/device/plat_fm1.c
+@@ -112,11 +112,31 @@
+     }
+ }
+ #endif
+-/* the dim ones: felucca-bsp's glow, a short pulse on every scan frame, in two strengths (fm1_led_dim_level) */
++/* The scanner can give the dim mask a short pulse or use its steady mid layer. */
+ void plat_lights(uint32_t buttons, uint32_t keys, uint32_t dim_buttons, uint32_t dim_keys, int glow)
+ {
++    static bool prior_mid_glow;
+ #ifndef APP_DIM_LEVELS
+     static int level = -1;
++#endif
++#if !defined(APP_DIM_LEVELS)
++    /* The scanner owns the LED masks while an animation is active. Outside
++     * animations, repeated requests for the same masks need no remapping. */
++    static struct {
++        uint32_t buttons, keys, dim_buttons, dim_keys;
++        int glow;
++        bool valid;
++    } previous;
++    bool steady = !fm1_led_anim_on();
++    if (steady && previous.valid && previous.buttons == buttons && previous.keys == keys &&
++        previous.dim_buttons == dim_buttons && previous.dim_keys == dim_keys && previous.glow == glow)
++        return;
++    previous.buttons = buttons;
++    previous.keys = keys;
++    previous.dim_buttons = dim_buttons;
++    previous.dim_keys = dim_keys;
++    previous.glow = glow;
++    previous.valid = steady;
+ #endif
+     uint8_t nl[FM1_NCOL] = {0}, dl[FM1_NCOL] = {0};
+     uint32_t i, c;
+@@ -149,10 +169,14 @@
+         nl[8] |= 1u << 1;
+     else if (glow > 0 && (dim_buttons & LED_PLAY_GREEN))
+         dl[8] |= 1u << 1;
++    bool mid_glow = glow == PLAT_GLOW_MID;
+     for (c = 0; c < FM1_NCOL; c++) {
+         fm1_led[c] = nl[c];
+-        fm1_led_dim[c] = dl[c];
+-    }
++        fm1_led_dim[c] = mid_glow ? 0 : dl[c];
++        if (mid_glow || prior_mid_glow)
++            fm1_led_mid[c] = mid_glow ? dl[c] : 0;
++    }
++    prior_mid_glow = mid_glow;
+     {   /* the mirror's view: PLAY lit (either LED), and bit 15 PLAY lit red; the dim ones the same way */
+         uint32_t play = 1u << B_PLAY, lit = buttons & ((1u << NB) - 1u);
+         uint32_t db = glow > 0 ? dim_buttons : 0u, dk = glow > 0 ? dim_keys : 0u;
+@@ -383,9 +407,25 @@
+ uint32_t plat_midi_in_t24(void) { return fm1_ticks(); }   /* (no stamps: now, called where plat_midi_in is) */
+ #define MIDI_IN_T(t) ((void)0)
+ #endif
++static uint32_t midi_usb_old_packets, midi_trs_old_packets;
++
++static void midi_input_advance(void)
++{
++    RING_PUBLISH();
++    mi_r++;
++    midi_usb_old_packets -= midi_usb_old_packets != 0;
++    midi_trs_old_packets -= midi_trs_old_packets != 0;
++}
++
+ int plat_midi_in(uint32_t *pkt, int *port)
+ {
+     int from;
++    while (midi_usb_old_packets || midi_trs_old_packets) {
++        uint8_t source = midi_in_source[mi_r % MQ];
++        if (!((source == 1u && midi_usb_old_packets) || (source == 2u && midi_trs_old_packets)))
++            break;
++        midi_input_advance();
++    }
+     if (mi_r != mi_w) {
+         uint32_t p = midi_in_q[mi_r % MQ];
+ #if FM1B_MIDI_STAMP
+@@ -393,8 +433,7 @@
+ #else
+         MIDI_IN_T(fm1_ticks());
+ #endif
+-        RING_PUBLISH();
+-        mi_r++;
++        midi_input_advance();
+         from = (p >> 4 & 0xFu) == 1u ? PORT_TRS : PORT_USB;
+         midi_in_from = from == PORT_USB ? TO_USB : 0u;
+         *pkt = p & ~0xF0u;
+@@ -455,8 +494,33 @@
+ {
+     if (!midi_usb_lost)
+         return 0;
++    uint32_t pending = midi_usb_end - mi_r;
++    midi_usb_old_packets = pending <= MQ ? pending : 0;
+     midi_usb_lost = 0;
+     return 1;
++}
++int plat_trs_lost(void)
++{
++#if FM1B_TRS
++    if (!midi_trs_lost)
++        return 0;
++    uint32_t pending = midi_trs_end - mi_r;
++    midi_trs_old_packets = pending <= MQ ? pending : 0;
++    midi_trs_lost = 0;
++    return 1;
++#else
++    return 0;
++#endif
++}
++uint32_t plat_ble_midi_lost(void)
++{
++#if FM1B_BLE_OWN
++    uint32_t lost = ble_lost_inputs;
++    ble_lost_inputs = 0;
++    return lost;
++#else
++    return 0;
++#endif
+ }
+ #ifdef APP_USB_HOST_NAME                        /* (built for an app that shows it: another's image stays as it was) */
+ #if FELUCCA_USB_HOST
+--- a/device/radio.c
++++ b/device/radio.c
+@@ -449,6 +449,24 @@
+ #define BQ 64u
+ static uint32_t ble_in_q[BQ];
+ static uint32_t bi_w, bi_r;
++#if FM1B_BLE_OWN
++static uint32_t ble_stale_packets[2];
++static volatile uint32_t ble_lost_inputs;
++
++/* Called by the driver with interrupts held. */
++static void ble_report_input_loss(unsigned link)
++{
++    ble_stale_packets[link] = bi_w - bi_r;
++    ble_lost_inputs |= link == 0 ? TO_BLE_HOST : TO_BLE_DEV;
++}
++
++static void ble_input_advance(void)
++{
++    bi_r++;
++    ble_stale_packets[0] -= ble_stale_packets[0] != 0;
++    ble_stale_packets[1] -= ble_stale_packets[1] != 0;
++}
++#endif
+ #if FM1B_BLE_MIDI_TIME
+ /* fm1.toml ble_midi_time: every message goes in at once with the time it was sent, on plat_ticks24's clock (the own
+  * stack's ble_in_time, bt/ble/ble_time.c: the sender's own timestamps, the connection's bunching taken out), for
+@@ -530,11 +548,16 @@
+         ble_rx_count++;
+     }
+ }
++static int ble_uses_transport_queue(uint32_t pkt)
++{
++    uint32_t st = pkt >> 8 & 0xffu;
++    return st == 0xf8u || st == 0xfau || st == 0xfbu || st == 0xfcu;
++}
++
+ void ble_midi_receive(uint32_t pkt, uint32_t ts)  /* from the stack (in ble_poll): for plat_midi_in. The device's
+                                                    * packets carry cable 1, which tells them from the computer's */
+ {
+-    uint32_t st = pkt >> 8 & 0xFFu;
+-    if (st == 0xF8u || st == 0xFAu || st == 0xFBu || st == 0xFCu) {
++    if (ble_uses_transport_queue(pkt)) {
+         ble_transport(pkt, ts);
+         return;
+     }
+@@ -547,6 +570,14 @@
+ static int ble_midi_in(uint32_t *pkt, uint32_t *from)   /* from: its link's out, TO_BLE_HOST or TO_BLE_DEV */
+ {
+     uint32_t p;
++#if FM1B_BLE_OWN
++    while (ble_stale_packets[0] || ble_stale_packets[1]) {
++        unsigned link = (ble_in_q[bi_r % BQ] & 0x10u) != 0;
++        if (!ble_stale_packets[link])
++            break;
++        ble_input_advance();
++    }
++#endif
+     if (bt_r != bt_w && (int32_t)(shim_ms() - ble_tq[bt_r % BTQ].due) >= 0) {   /* the transport, when due */
+         p = ble_tq[bt_r % BTQ].pkt;
+         bt_r++;
+@@ -557,7 +588,11 @@
+ #if FM1B_BLE_MIDI_TIME
+         ble_in_t_last = ble_in_t[bi_r % BQ];
+ #endif
++#if FM1B_BLE_OWN
++        ble_input_advance();
++#else
+         bi_r++;
++#endif
+     }
+     *from = (p >> 4 & 0xFu) == 1u ? TO_BLE_DEV : TO_BLE_HOST;
+     *pkt = p & ~0xF0u;
+--- a/device/unity.c
++++ b/device/unity.c
+@@ -156,6 +156,7 @@
+                                    * otherwise run its ring dry: holds in the recording); its 4 KB ring in the pool */
+ #endif
+ #define FELUCCA_UAC_DEEP FM1B_UAC_DEEP
++#define FELUCCA_UAC_COMPACT_CAPTURE 1  /* 680 stereo capture frames, 368 primed */
+ #ifndef FM1B_UAC_RING_POOL
+ #define FM1B_UAC_RING_POOL 0      /* 1: the USB audio input's ring (2 KB; deep: 4) in the pool, not in RAM (an app whose
+                                    * RAM is full: fm1-radio) */
+@@ -277,6 +278,17 @@
+     return fl_write(off, src, n);
+ }
+ #include "storage.c"
++#ifdef FMPM_CUSTOM_STORE_VIEW
++/* Main-loop lookup. A/B saves replace the other copy, so the published
++ * pointer stays readable until the app publishes the new one. */
++const uint8_t *FMPM_CUSTOM_STORE_VIEW(uint32_t object, uint32_t length)
++{
++    st_hdr_t header;
++    int copy = st_current(object, &header);
++    return copy >= 0 && header.len == length
++        ? plat_data(st_sector(object, (uint32_t)copy) + ST_PAYLOAD_OFF) : 0;
++}
++#endif
+ 
+ struct bootguard_s { uint32_t magic, failed, pending; };
+ extern struct bootguard_s bootguard;
+--- /dev/null
++++ b/device/usb_live_refill.h
+@@ -0,0 +1,128 @@
++/* The low-priority render interrupt produces PCM. The I2S and USB
++ * interrupts can continue servicing hardware while that work runs. */
++enum { USB_LIVE_SOFT_IRQ = 5 };
++extern void isr_usb_live(void);
++static struct {
++    volatile unsigned read, write;
++    volatile bool active, finishing, awaiting_pcm;
++    uint32_t requested_at;
++    unsigned half;
++} usb_live;
++static uint32_t usb_live_recovered;
++
++static bool usb_live_can_queue(void)
++{
++    /* Use the same low-priority producer and reserve for standalone
++     * wired playback and USB capture, regardless of the selected voice. */
++    return dry_demo_can_queue(true) && !fmpm_demo.cursor && fmpm_requests.demo_action < 2;
++}
++
++static void usb_live_start(void)
++{
++    render_block_mode(usb_live_pcm[0], true);
++    usb_live.read = 0;
++    usb_live.write = 1;
++    usb_live.finishing = false;
++    usb_live.awaiting_pcm = false;
++    usb_live.active = true;
++    fm1_soft_irq_raise(USB_LIVE_SOFT_IRQ);
++}
++
++static void usb_live_commit_packet(unsigned half, int32_t *pcm, uint32_t now, uint32_t gap)
++{
++    if (!radio_quiet)
++        dry_demo_capture(pcm);
++    if (!audio_commit_samples(half, pcm)) {
++        ++test_commit_late;
++        ++audio_xruns;
++        ++fm1b_dbg.late;
++        test_commit_at = now / FM1_TICKS_PER_US;
++        test_commit_gap = gap;
++    }
++}
++
++static void usb_live_publish(unsigned write)
++{
++    uint32_t flags = irq_save();
++    usb_live.write = write + 1u;
++    if (usb_live.awaiting_pcm) {
++        uint32_t now = fm1_ticks();
++        uint32_t age = (now - usb_live.requested_at) / FM1_TICKS_PER_US;
++        unsigned half = usb_live.half;
++        /* An empty queue at the interrupt still has this free half's DMA
++         * interval to finish rendering. Reserve copy and USB service time. */
++        if (age < HALF_FRAMES * 1000000u / FS - 200u &&
++            half == fm1_audio_free_half() && !(fm1_audio_pending() & FM1_AUDIO_HALF)) {
++            unsigned read = usb_live.read;
++            usb_live_commit_packet(half, usb_live_pcm[read % USB_LIVE_BLOCKS], now, age);
++            usb_live.read = read + 1u;
++            usb_live.awaiting_pcm = false;
++            ++usb_live_recovered;
++        }
++    }
++    irq_restore(flags);
++}
++
++static void usb_live_pump(void)
++{
++    if (!usb_live.active || usb_live.finishing)
++        return;
++    for (unsigned block = 0; block < USB_LIVE_BLOCKS; ++block) {
++        if (!usb_live_can_queue()) {
++            usb_live.finishing = true;
++            return;
++        }
++        unsigned write = usb_live.write;
++        if (write - usb_live.read >= USB_LIVE_BLOCKS)
++            return;
++        render_block_mode(usb_live_pcm[write % USB_LIVE_BLOCKS], true);
++        usb_live_publish(write);
++    }
++}
++
++void fm1_usb_live_irq(void)
++{
++    uint32_t entered = fm1_icfg();
++    fm1_soft_irq_ack(USB_LIVE_SOFT_IRQ);
++    fm1_icfg_set(entered | 0x300u);
++    usb_live_pump();
++    fm1_icfg_set(entered);
++}
++
++static void usb_live_commit(unsigned half, uint32_t now, uint32_t gap)
++{
++    unsigned read = usb_live.read;
++    bool ready = usb_live.write != read;
++    int32_t *pcm = ready ? usb_live_pcm[read % USB_LIVE_BLOCKS] : NULL;
++    unsigned periods = (gap + (HALF_FRAMES * 500000u / FS)) / (HALF_FRAMES * 1000000u / FS);
++    unsigned missed = periods > 1 ? periods - 1u : 0u;
++    test_dma_wrap += missed;
++    missed += usb_live.awaiting_pcm;
++    usb_live.awaiting_pcm = false;
++    if (missed) {
++        test_refill_late += missed;
++        audio_xruns += missed;
++        fm1b_dbg.late += missed;
++        test_late_at = now / FM1_TICKS_PER_US;
++        test_late_gap = gap;
++        test_last_late_us = fm1b_dbg.last_us;
++    }
++    if (!ready && !usb_live.finishing) {
++        usb_live.half = half;
++        usb_live.requested_at = now;
++        usb_live.awaiting_pcm = true;
++        fm1_soft_irq_raise(USB_LIVE_SOFT_IRQ);
++        return;
++    }
++    usb_live_commit_packet(half, pcm, now, gap);
++    if (ready)
++        usb_live.read = ++read;
++    if (usb_live.finishing && read == usb_live.write) {
++        usb_live.active = false;
++        capture_at_commit = uac.alt != 0;
++        if (!dry_demo_arm(now))
++            render_block_mode(aside, capture_at_commit);
++    } else {
++        fm1_soft_irq_raise(USB_LIVE_SOFT_IRQ);
++    }
++}
+--- a/host/plat_host.c
++++ b/host/plat_host.c
+@@ -2822,6 +2822,16 @@
+ #endif
+     if (!ok || n - 2u > HOST_SX_MAX)
+         return 0;                                 /* (a status byte inside, or too long: the device drops it) */
++#ifdef FMPM_VOICE_EDIT_PACKET
++    uint32_t edit = FMPM_VOICE_EDIT_PACKET(raw, n);
++    if (edit) {
++        if (mi_w - mi_r >= MQ)
++            return 1;
++        min_q[mi_w % MQ] = edit;
++        min_port[mi_w++ % MQ] = PORT_USB;
++        return 0;
++    }
++#endif
+     if (cl_request(raw + 1, n - 2u) || ds_request(raw + 1, n - 2u))
+         return 0;                                 /* (the crash history, the stats: the platform's, before the app's) */
+ #ifdef APP_SYSEX
+--- a/include/plat.h
++++ b/include/plat.h
+@@ -80,8 +80,9 @@
+                                         * charger on and not full = charging; -1 not read yet. The registers are the SDK's: not yet
+                                         * measured on an FM-1. Built for an app with APP_BATTERY_RAW (below) */
+ 
+-/* lights: bright buttons and keys, and dim ones (a short pulse each scan frame; a bright bit wins); glow 0 the dim
+- * ones off, 1 low, 2 high. Bit NB in buttons / dim_buttons is PLAY's second, green LED */
++/* lights: bright buttons and keys, and dim ones (a bright bit wins); glow 0 the dim ones off, 1 low pulse, 2 high
++ * pulse, or PLAT_GLOW_MID to use the scanner's steady mid level for the dim masks. Bit NB is PLAY's green LED. */
++#define PLAT_GLOW_MID 3
+ void plat_lights(uint32_t buttons, uint32_t keys, uint32_t dim_buttons, uint32_t dim_keys, int glow);
+ #define LED_PLAY_GREEN (1u << NB)
+ /* a third level, between the glow and lit (~12 % of lit; ~8 % with glow 1): these buttons and keys, unless lit, until
+@@ -144,6 +145,8 @@
+ int plat_usb_host_state(void);
+ int plat_usb_host_msg(void);
+ int plat_usb_lost(void);
++int plat_trs_lost(void);
++uint32_t plat_ble_midi_lost(void);
+ /* the connected device's product string, as it names itself ("Launchkey Mini MK3 MIDI"): ASCII, other characters as
+  * '?', at most 31; "" while nothing is connected, and for a device without one. Built for an app with
+  * APP_USB_HOST_NAME (below): felucca-bsp's FELUCCA_USB_HOST_NAME reads it at the connection (another app's image stays
+--- a/tests/audio_commit_test.c
++++ b/tests/audio_commit_test.c
+@@ -12,6 +12,7 @@
+ #define HALF_WORDS 256u
+ #define FM1_AUDIO_HALF 1u
+ static int32_t abuf[2u * HALF_WORDS];
++static uint32_t test_speaker_mask = UINT32_MAX;
+ static uint32_t sim_icfg, sim_free, sim_pending, sim_reads, sim_reads_irq_on, sim_move_at;
+ static uint32_t fm1_icfg(void) { return sim_icfg; }
+ static void fm1_irq_off(void) { sim_icfg &= ~0x200u; }
+@@ -82,6 +83,25 @@
+     want("inside the interrupt: copied", r == 1u && half_is(0u, 1) && half_is(1u, 0));
+     want("inside the interrupt: interrupts left off", (sim_icfg & 0x200u) == 0u);
+ 
++    int32_t queued[HALF_WORDS];
++    setup(1u, 0u, 0u, 0x300u);
++    for (unsigned i = 0; i < HALF_WORDS; ++i)
++        queued[i] = aside[i] + 1;
++    r = audio_commit_samples(1u, queued);
++    unsigned matching = 0;
++    for (unsigned i = 0; i < HALF_WORDS; ++i)
++        matching += abuf[HALF_WORDS + i] == queued[i];
++    want("queued PCM copied into the free half", r == 1u && matching == HALF_WORDS && half_is(0u, 0));
++    test_speaker_mask = 0;
++    r = audio_commit_samples(1u, queued);
++    matching = 0;
++    for (unsigned i = 0; i < HALF_WORDS; ++i)
++        matching += abuf[HALF_WORDS + i] == 0;
++    want("queued PCM is rendered silent at the DMA copy", r == 1u && matching == HALF_WORDS && half_is(0u, 0));
++    test_speaker_mask = UINT32_MAX;
++    r = audio_commit_samples(0u, NULL);
++    want("a late prime-silence copy leaves untouched DMA", r == 0u && half_is(0u, 0));
++
+     printf(fails ? "audio-commit: %d FAILED\n" : "audio-commit: all passed\n", fails);
+     return fails != 0;
+ }
+--- /dev/null
++++ b/tests/dry_pcm_test.c
+@@ -0,0 +1,41 @@
++#include <assert.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++enum { HALF_FRAMES = 256, HALF_WORDS = 512, DRY_PCM_CAPACITY = 1031 };
++static struct { uint32_t dry_pcm[DRY_PCM_CAPACITY]; } fmpm_output_memory;
++#include "dry_pcm.h"
++
++int main(void)
++{
++    int32_t input[HALF_WORDS], output[HALF_WORDS];
++    for (unsigned mode = DRY_STEREO; mode <= DRY_MONO_ESCAPE; ++mode) {
++        bool mono = mode == DRY_MONO || mode == DRY_MONO_DELTA || mode == DRY_MONO_ESCAPE;
++        bool delta = mode == DRY_STEREO_DELTA || mode == DRY_MONO_DELTA;
++        for (unsigned i = 0; i < HALF_FRAMES; ++i) {
++            int32_t step = (i & 1u ? -32768 : 32767) * (delta ? 1 : 256);
++            input[2 * i] = step;
++            input[2 * i + 1] = mono ? step : i & 1u ? -32000 : 0;
++            if (delta)
++                input[2 * i] = i & 1u ? -45123 : -77890;
++            if (delta && mono)
++                input[2 * i + 1] = input[2 * i];
++            if (mode == DRY_MONO_ESCAPE)
++                input[2 * i + 1] = input[2 * i] = i == 10 ? -8388607 : 32 * (int32_t)i;
++        }
++        for (unsigned pos = 0; pos < DRY_PCM_CAPACITY; ++pos) {
++            uint32_t *packet = &fmpm_output_memory.dry_pcm[pos];
++            unsigned expected = mode == DRY_MONO_ESCAPE ? dry_pcm_words[DRY_MONO_DELTA] + 2 : dry_pcm_words[mode];
++            assert(dry_pcm_pack(packet, input) == expected);
++            assert(*packet == ((expected << 8) | mode));
++            dry_pcm_unpack(packet, output, UINT32_MAX);
++            assert(memcmp(input, output, sizeof input) == 0);
++            dry_pcm_unpack(packet, output, 0);
++            for (unsigned i = 0; i < HALF_WORDS; ++i)
++                assert(output[i] == 0);
++        }
++    }
++    puts("All five PCM packet formats matched at every ring position.");
++}
+--- a/tools/boot_pack.py
++++ b/tools/boot_pack.py
+@@ -20,7 +20,14 @@
+ 
+ def pack(raw):
+     """one load image: [MAGIC, packed bytes, raw bytes, 0], the stream, padded to a word"""
+-    data = lzma.compress(raw, format=lzma.FORMAT_RAW, filters=FILTERS)
++    # Encoder settings do not change the firmware's LZMA decoder format.
++    encoders = (FILTERS, [dict(FILTERS[0], mf=lzma.MF_BT3, nice_len=48)],
++                [dict(FILTERS[0], mf=lzma.MF_BT3, nice_len=24, depth=64)],
++                [dict(FILTERS[0], mf=lzma.MF_BT2, nice_len=20, depth=64)],
++                [dict(FILTERS[0], mf=lzma.MF_BT4, nice_len=24, depth=256)],
++                [dict(FILTERS[0], mf=lzma.MF_BT3, nice_len=16, depth=64)])
++    data = min((lzma.compress(raw, format=lzma.FORMAT_RAW, filters=settings)
++                for settings in encoders), key=len)
+     if lzma.decompress(data, format=lzma.FORMAT_RAW, filters=FILTERS) != raw:
+         raise ValueError('boot image compression round trip failed')
+     return struct.pack('<4I', MAGIC, len(data), len(raw), 0) + data + b'\0' * (-len(data) % 4)
+--- a/tools/build.py
++++ b/tools/build.py
+@@ -1161,7 +1161,12 @@
+     for u in CONF.get("o2", []):
+         for f in (sorted(APP.glob(u)) if any(ch in u for ch in "*?[") else [APP / u]):
+             o = OUT / "o2" / ("_".join(f.relative_to(APP).with_suffix("").parts) + ".o")
+-            units.append(("cc", *o2, *o2_more, *inc(f.parent), *ir_out, f, "-o", o.with_suffix(".ll") if ir else o))
++            unit_opt = ["-O3"] if f.relative_to(APP).as_posix() in CONF.get("o3", ()) else []
++            if f.name in ("custom_voice.c", "preset.c", "patch_bank.c", "reverb_record.c",
++                          "native_eq.c", "coefficients.c", "performance.c", "envelope.c"):
++                unit_opt = ["-Oz"]
++
++            units.append(("cc", *o2, *o2_more, *unit_opt, *inc(f.parent), *ir_out, f, "-o", o.with_suffix(".ll") if ir else o))
+             objs.append(o)
+             o2_units.append((f, o))
+     jieli = (BLE and not OWN) or WIFI             # JieLi's libraries linked (the shim, LTO)
+@@ -1183,8 +1188,12 @@
+             ir_pass(o.with_suffix(".ll"), o.with_suffix(".pass.ll"), str(f.relative_to(APP)))
+         opt = [f for f in flags if not f.startswith(("-I", "-D", "-W"))]
+         cg = [("cc", *opt, "-c", OUT / "unity.pass.ll", "-o", OUT / "unity.o"),
+-              *[("cc", *[f if f not in ("-Os", "-Oz") else "-O2" for f in opt], "-c", o.with_suffix(".pass.ll"), "-o", o)
+-                for _, o in o2_units]]
++              *[("cc", *[flag for flag in opt if flag not in ("-Os", "-Oz")],
++                 ("-Oz" if f.name in ("custom_voice.c", "preset.c", "patch_bank.c", "reverb_record.c",
++                                      "native_eq.c", "coefficients.c", "performance.c", "envelope.c")
++                  else "-O3" if f.relative_to(APP).as_posix() in CONF.get("o3", ()) else "-O2"),
++                 "-c", o.with_suffix(".pass.ll"), "-o", o)
++                for f, o in o2_units]]
+         if os.environ.get("FM1B_OPT_IR") == "1" or CONF.get("stack_check"):   # each unit's IR as its code is made from it (the optimiser's
+             # output, the backend's input: tools/stack_depth.py resolves the indirect calls on it)
+             cg += [(*c[:-4], "-S", "-emit-llvm", c[-3], "-o", Path(str(c[-1])).with_suffix(".opt.ll")) for c in cg]
+@@ -1590,7 +1599,7 @@
+     h = hashlib.sha1((VERSION or "").encode())
+     for d in (APP, SRC / "device", SRC / "include", BSP / "chip"):
+         for f in sorted(d.rglob("*")):
+-            if f.suffix in (".c", ".h", ".S", ".toml", ".ld") and "build" not in f.relative_to(d).parts:
++            if f.suffix in (".c", ".h", ".inc", ".S", ".toml", ".ld") and "build" not in f.relative_to(d).parts:
+                 h.update(str(f.relative_to(d)).encode())
+                 h.update(f.read_bytes())
+     return int.from_bytes(h.digest()[:4], "little")

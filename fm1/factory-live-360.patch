@@ -1,0 +1,60 @@
+--- a/platform/device/main_fm1.c
++++ b/platform/device/main_fm1.c
+@@ -252,7 +252,7 @@
+             consecutive_pending = 0;
+             return;
+         }
+-        if (ok && usb_live_queue_depth()) {
++        if (ok && usb_live_can_queue()) {
+             consecutive_pending = 0;
+             usb_live_start();
+             return;
+@@ -1837,7 +1837,7 @@
+         fm1_wdt_feed();
+ #if FMPM_DRY_QUEUE
+         dry_demo_pump();
+-        if (usb_live.active && usb_live.write - usb_live.read < usb_live_queue_depth())
++        if (usb_live.active && usb_live.write - usb_live.read < USB_LIVE_BLOCKS)
+             fmpm_demo_meter_defer = true;
+ #endif
+ #if FELUCCA_USB_HOST
+--- a/platform/device/usb_live_refill.h
++++ b/platform/device/usb_live_refill.h
+@@ -10,17 +10,11 @@
+ } usb_live;
+ static uint32_t usb_live_recovered;
+ 
+-static unsigned usb_live_queue_depth(void)
++static bool usb_live_can_queue(void)
+ {
+-    if (!dry_demo_can_queue(uac.alt != 0) || fmpm_demo.cursor || fmpm_requests.demo_action >= 2)
+-        return 0;
+-    if (uac.alt)
+-        return USB_LIVE_BLOCKS;
+-
+-    /* Flumpet's two-tap render needs the same reserve as USB capture.
+-     * Other standalone presets use their existing one-block staging. */
+-    const struct fmpm_performance *performance = &fmpm_voice.performance;
+-    return performance->bank == 1 && performance->program == 21 ? USB_LIVE_BLOCKS : 0;
++    /* Use the same low-priority producer and reserve for standalone
++     * wired playback and USB capture, regardless of the selected voice. */
++    return dry_demo_can_queue(true) && !fmpm_demo.cursor && fmpm_requests.demo_action < 2;
+ }
+ 
+ static void usb_live_start(void)
+@@ -74,13 +68,12 @@
+     if (!usb_live.active || usb_live.finishing)
+         return;
+     for (unsigned block = 0; block < USB_LIVE_BLOCKS; ++block) {
+-        unsigned depth = usb_live_queue_depth();
+-        if (!depth) {
++        if (!usb_live_can_queue()) {
+             usb_live.finishing = true;
+             return;
+         }
+         unsigned write = usb_live.write;
+-        if (write - usb_live.read >= depth)
++        if (write - usb_live.read >= USB_LIVE_BLOCKS)
+             return;
+         render_block_mode(usb_live_pcm[write % USB_LIVE_BLOCKS], true);
+         usb_live_publish(write);

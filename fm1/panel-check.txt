@@ -1,0 +1,1119 @@
+# Run against the staged fmpm_host. MIDI bytes are hexadecimal.
+wait 50
+expect bank 0
+expect program 0
+expect engine_failed 0
+shot performance.png
+turn PRESET -1
+wait 30
+expect program 127
+turn PRESET 1
+wait 30
+expect program 0
+turn SELECT 1
+wait 30
+expect bank 1
+tap SEL
+wait 30
+expect bank 0
+midi TRS B0 00 21
+midi TRS B0 20 01
+midi TRS C0 3A 00
+wait 50
+expect bank 1
+expect program 58
+midi USB B0 20 00
+midi USB C0 00 00
+wait 50
+expect bank 0
+expect program 0
+expect bend_up 2
+expect bend_down -9
+midi TRS B0 65 00
+midi TRS B0 06 0C
+wait 30
+expect bend_up 2
+midi TRS B0 64 00
+midi TRS B0 06 0C
+midi TRS B0 05 57
+wait 30
+expect bend_up 12
+expect bend_down -12
+expect glide_time 87
+midi TRS B0 60 00
+wait 30
+expect bend_up 13
+expect bend_down -13
+midi TRS B0 61 00
+wait 30
+expect bend_up 12
+midi TRS B0 63 01
+midi TRS B0 62 22
+midi TRS B0 06 14
+wait 30
+expect bend_up 12
+midi TRS B0 65 00
+midi TRS B0 06 7F
+wait 30
+expect bend_up 24
+expect bend_down -24
+midi TRS B0 79 00
+midi TRS B0 06 02
+wait 30
+expect bend_up 24
+expect glide_time 87
+midi TRS C0 00 00
+wait 30
+expect bend_up 2
+expect bend_down -9
+# Tuning is latched at note selection. The MIDI key stays untransposed for
+# note-off, including when another note takes over and then releases.
+midi TRS 90 3C 60
+wait 30
+expect event_key 72
+expect note_fine 0
+midi TRS B0 65 00
+midi TRS B0 64 01
+midi TRS B0 06 60
+midi TRS B0 64 02
+midi TRS B0 06 4C
+wait 30
+expect event_key 72
+expect note_fine 0
+midi TRS 90 40 60
+wait 30
+expect event_key 88
+expect note_fine 42
+midi TRS 80 40 00
+wait 30
+expect note 60
+expect event_key 84
+expect note_fine 42
+midi TRS 80 3C 00
+midi TRS B0 79 00
+midi TRS C0 00 00
+midi TRS 90 3C 60
+wait 30
+expect event_key 84
+expect note_fine 42
+midi TRS 80 3C 00
+midi TRS B0 65 00
+midi TRS B0 64 02
+midi TRS B0 06 40
+midi TRS B0 64 01
+midi TRS B0 06 40
+midi TRS B0 65 7F
+midi TRS B0 64 7F
+wait 30
+expect note 128
+master 4096
+key 7 down
+wait 40
+expect note 60
+expect breath 96
+# Wind pressure can arrive before the first wind note. It takes over when
+# the wind note starts, and releasing the interrupted panel key is harmless.
+midi TRS B0 02 3C
+wait 20
+expect breath 96
+midi TRS 90 43 60
+wait 40
+expect note 67
+expect breath 60
+key 7 up
+key 11 down
+wait 40
+expect note 67
+midi TRS B0 02 69
+peakreset
+wav wind.wav
+wait 120
+wavstop
+expect peak_db_min -45
+expect breath 105
+shot wind.png
+midi TRS 80 43 00
+wait 40
+expect note 128
+key 11 up
+key 7 down
+wait 40
+expect note 60
+tap OCT+
+wait 40
+expect note 128
+key 7 up
+wait 20
+key 7 down
+wait 40
+expect note 72
+key 7 up
+wait 40
+expect note 128
+tap GLO
+turn K1 1
+wait 30
+expect channel 1
+expect bank 0
+shot settings.png
+midi TRS 90 41 60
+wait 40
+expect note 128
+midi TRS 91 41 60
+wait 40
+expect note 65
+midi TRS B1 78 00
+wait 30
+expect note 128
+tap HOME
+wait 30
+expect engine_failed 0
+# Active Sensing arms on FE and a breath message keeps that same input alive.
+midi TRS FE
+midi TRS B1 02 48
+midi TRS 91 45 60
+wait 200
+expect note 69
+midi TRS B1 02 50
+wait 165
+expect note 69
+midi USB B1 01 10
+wait 175
+expect note 128
+expect breath 127
+midi TRS FE
+midi TRS B1 02 49
+wait 40
+expect breath 73
+wait 300
+expect breath 127
+# An unrelated pressure message must not prevent the timed-out input's
+# breath and bend from clearing even when neither input owns a note.
+midi TRS B1 79 00
+midi TRS FE
+midi TRS B1 02 11
+midi TRS E1 4F 47
+midi USB D1 47 00
+wait 40
+expect breath 17
+expect pitch_bend 9167
+wait 310
+expect breath 127
+expect pitch_bend 8192
+# The panel keeps its audition breath. The next wind note uses the restored
+# USB breath even if the keys were held when the TRS controller timed out.
+midi USB B1 02 4B
+key 7 down
+wait 40
+expect note 72
+expect breath 96
+midi TRS FE
+midi TRS B1 02 20
+wait 340
+expect note 72
+expect breath 96
+key 7 up
+midi USB 91 42 60
+wait 40
+expect note 66
+expect breath 75
+midi USB 81 42 00
+wait 35
+expect note 128
+# After expiry, ordinary MIDI resumes. If two inputs hold the same key,
+# the timed-out input leaves the other key active.
+midi USB B1 02 46
+midi USB E1 01 43
+midi TRS FE
+midi TRS B1 02 32
+midi TRS E1 03 45
+midi TRS 91 42 60
+midi USB 91 42 60
+midi USB B1 01 21
+wait 25
+expect breath 50
+expect pitch_bend 8835
+wait 340
+expect note 66
+expect breath 70
+expect pitch_bend 8577
+midi USB 81 42 00
+wait 35
+expect note 128
+midi USB 91 41 60
+midi TRS FE
+midi TRS 91 43 60
+wait 40
+expect note 67
+wait 310
+expect note 65
+midi USB 81 41 00
+wait 35
+expect note 128
+midi TRS 91 41 60
+wait 350
+expect note 65
+midi TRS 81 41 00
+wait 40
+expect note 128
+# Direct BLE MIDI central mode pairs a wind controller and releases its
+# held note when SEL disconnects the link.
+wait 1100
+tap GLO
+wait 30
+tap GLO
+turn SELECT 2
+tap SEL
+wait 700
+tap SEL
+wait 500
+expect ble_dev 4
+shot bluetooth.png
+midi BLE-DEV B1 02 58
+midi BLE-DEV 91 43 60
+wait 50
+expect note 67
+expect breath 88
+# A phone can send MIDI after linking, before subscribing to output. Losing
+# that link leaves the separate Bluetooth controller's held note available.
+ble link
+midi BLE-DEV E1 07 43
+midi BLE B1 02 2D
+midi BLE E1 09 49
+midi BLE 91 47 60
+wait 40
+expect note 71
+expect breath 45
+expect pitch_bend 9353
+ble disconnect
+wait 40
+expect note 67
+expect breath 88
+expect pitch_bend 8583
+midi BLE 91 48 60
+wait 40
+expect note 67
+# A connected Bluetooth link can stop sending MIDI without disconnecting.
+ble link
+midi BLE FE
+midi BLE 91 47 60
+wait 200
+midi BLE B1 02 2D
+wait 130
+expect note 71
+wait 190
+expect note 67
+expect breath 88
+ble disconnect
+midi TRS 91 45 60
+wait 40
+expect note 69
+midi BLE-DEV FE
+midi BLE-DEV 91 49 60
+wait 130
+expect note 73
+wait 210
+expect note 69
+tap SEL
+tap HOME
+wait 100
+expect ble_dev 0
+expect note 69
+# Events already queued from the old Bluetooth controller cannot steal the
+# surviving TRS note or leave a pedal down.
+midi BLE-DEV B1 40 7F
+midi BLE-DEV 91 43 60
+wait 40
+expect note 69
+midi TRS 81 45 00
+wait 40
+expect note 128
+expect engine_failed 0
+# With all four inputs supplying controls, the USB timeout and reconnect
+# must preserve the oldest live values for the held TRS note.
+wait 1100
+tap GLO
+wait 30
+tap GLO
+turn SELECT 2
+tap SEL
+wait 700
+tap SEL
+wait 500
+expect ble_dev 4
+ble link
+wait 30
+midi TRS B1 02 2A
+midi TRS B1 0D 2B
+midi TRS E1 09 43
+midi TRS 91 3C 60
+midi USB FE
+midi USB B1 02 37
+midi USB B1 0D 38
+midi USB E1 03 44
+midi BLE B1 02 50
+midi BLE B1 0D 51
+midi BLE E1 04 45
+midi BLE-DEV B1 02 64
+midi BLE-DEV B1 0D 65
+midi BLE-DEV E1 05 46
+wait 40
+expect note 60
+expect breath 100
+expect cc13 101
+expect pitch_bend 8965
+wait 310
+expect breath 100
+midi USB FE
+midi USB B1 02 6E
+midi USB B1 0D 6F
+midi USB E1 06 47
+wait 40
+expect breath 110
+expect cc13 111
+expect pitch_bend 9094
+wait 310
+expect breath 100
+tap SEL
+tap HOME
+wait 80
+expect ble_dev 0
+expect breath 80
+expect cc13 81
+expect pitch_bend 8836
+ble disconnect
+wait 80
+expect note 60
+expect breath 42
+expect cc13 43
+expect pitch_bend 8585
+midi TRS 81 3C 00
+wait 40
+expect note 128
+expect engine_failed 0
+# Direct USB host mode stays off at boot. Changing mode ends the old USB
+# session, and unplugging a controller only releases that input's notes.
+tap GLO
+wait 30
+tap GLO
+turn SELECT 1
+tap SEL
+expect usbh 0
+midi USB B1 02 52
+midi USB 91 43 60
+wait 40
+expect note 67
+tap SEL
+wait 80
+expect usbh 1
+expect note 128
+midi USB 91 45 60
+wait 40
+expect note 128
+usbh plug Wind_Controller in
+wait 200
+expect usbh 2
+midi TRS B1 02 50
+midi TRS E1 21 41
+midi TRS 91 41 60
+wait 40
+expect note 65
+usbh midi B1 02 60
+usbh midi E1 13 48
+usbh midi 91 45 60
+wait 40
+expect note 69
+expect breath 96
+expect pitch_bend 9235
+shot usb-host.png
+usbh unplug
+wait 60
+expect usbh 1
+expect note 65
+expect breath 80
+expect pitch_bend 8353
+midi TRS 81 41 00
+wait 40
+expect note 128
+# A pedal from a surviving input sustains its released note after unplug.
+usbh plug Wind_Controller in
+wait 200
+midi TRS 91 41 60
+midi TRS B1 40 64
+usbh midi B1 40 7F
+midi TRS 81 41 00
+wait 30
+expect note 65
+expect hold 127
+usbh unplug
+wait 60
+expect note 65
+expect hold 100
+midi TRS B1 40 00
+wait 35
+expect note 128
+expect hold 0
+# Active Sensing expiry uses the same fallback. An explicit pedal-up
+# clears earlier pedal-down messages from both inputs.
+usbh plug Wind_Controller in
+wait 200
+usbh midi 91 45 60
+usbh midi B1 40 60
+midi TRS FE
+midi TRS B1 40 7F
+usbh midi 81 45 00
+wait 330
+expect note 69
+expect hold 96
+midi TRS B1 40 00
+wait 40
+expect note 128
+expect hold 0
+midi TRS B1 02 50
+midi TRS E1 21 41
+wait 30
+usbh midi FE
+usbh midi B1 02 50
+usbh midi 91 45 60
+wait 40
+expect note 69
+expect breath 80
+wait 310
+expect note 128
+expect breath 80
+expect pitch_bend 8353
+usbh midi 91 45 60
+wait 40
+expect note 69
+midi TRS B1 40 64
+usbh midi B1 40 7F
+usbh midi B1 40 00
+tap SEL
+wait 80
+expect usbh 0
+expect note 128
+expect hold 0
+midi USB 91 43 60
+wait 40
+expect note 67
+midi USB 81 43 00
+wait 40
+expect note 128
+expect engine_failed 0
+tap SEL
+wait 200
+expect usbh 2
+reboot
+wait 80
+expect usbh 0
+# Yamaha advances two draws even on an unvaried note. Patch selection and
+# the final note-off leave the sequence alone. Legato fallback draws again.
+midi TRS 90 3C 60
+wait 30
+expect note_fine 0
+midi TRS 80 3C 00
+midi TRS C0 3D 00
+midi TRS 90 3C 60
+wait 30
+expect program 61
+expect note_fine -1
+midi TRS 90 40 60
+wait 30
+expect note_fine -2
+midi TRS 80 40 00
+wait 30
+expect note 60
+expect note_fine -2
+midi TRS 80 3C 00
+midi TRS C0 55 00
+midi TRS 90 3C 60
+wait 30
+expect program 85
+expect note_fine 1
+midi TRS 80 3C 00
+wait 30
+expect note 128
+expect engine_failed 0
+# The pedal allows legato fallback, then sustains the released fallback note.
+midi TRS C0 00 00
+midi TRS B0 40 40
+midi TRS 90 3C 60
+midi TRS 90 43 60
+midi TRS 80 43 00
+wait 30
+expect note 60
+midi TRS 90 3C 00
+wait 30
+expect note 60
+expect gate 1
+midi TRS B0 40 3F
+wait 30
+expect note 128
+expect gate 0
+# All Notes Off honors the pedal. Reset Controllers releases the latch.
+midi TRS B0 40 7F
+midi TRS 90 43 60
+midi TRS B0 7B 00
+wait 30
+expect note 67
+expect gate 1
+midi TRS B0 79 00
+wait 30
+expect note 128
+expect gate 0
+# All Sound Off cuts through the pedal while leaving the control active.
+midi TRS B0 40 7F
+midi TRS 90 43 60
+midi TRS 80 43 00
+midi TRS B0 78 00
+wait 30
+expect note 128
+midi TRS 90 43 60
+midi TRS 80 43 00
+wait 30
+expect note 67
+midi TRS B0 40 00
+wait 30
+# Panel keys can play and sustain, and wind can take over from the panel.
+midi USB B0 40 7F
+key 7 down
+wait 30
+key 7 up
+wait 30
+expect note 60
+key 8 down
+wait 30
+key 8 up
+wait 30
+expect note 61
+midi TRS FE
+midi TRS B0 02 40
+midi TRS 90 43 60
+midi TRS 80 43 00
+wait 30
+expect note 67
+expect breath 64
+wait 300
+expect note 128
+expect gate 0
+midi TRS 90 3C 60
+midi TRS 80 3C 00
+wait 30
+expect note 60
+midi USB B0 40 00
+wait 30
+expect note 128
+# A vanished USB host session cannot leave a latched note or pedal behind.
+tap GLO
+wait 30
+tap GLO
+turn SELECT 1
+tap SEL
+tap SEL
+usbh plug Wind_Controller in
+wait 220
+expect usbh 2
+midi TRS 90 3C 60
+usbh midi B0 40 7F
+usbh midi 90 43 60
+midi TRS 80 3C 00
+usbh midi 80 43 00
+wait 30
+expect note 67
+usbh unplug
+wait 60
+expect note 128
+expect gate 0
+midi TRS 90 3C 60
+midi TRS 80 3C 00
+wait 30
+expect note 128
+expect engine_failed 0
+# A TRS pedal and the held TRS note survive a USB controller unplug.
+usbh plug Wind_Controller in
+wait 220
+midi TRS B0 40 7F
+midi TRS 90 3C 60
+usbh midi 90 43 60
+wait 30
+expect note 67
+usbh unplug
+wait 60
+expect note 60
+midi TRS 80 3C 00
+wait 30
+expect note 60
+midi TRS B0 40 00
+wait 30
+expect note 128
+expect gate 0
+expect engine_failed 0
+# The Last assignment returns to the low endpoint if the released key
+# was below the remaining range, and to the high endpoint otherwise.
+midi TRS C0 00 00
+midi TRS 90 3C 60
+midi TRS 90 43 60
+midi TRS 90 30 60
+wait 30
+expect note 48
+midi TRS 80 30 00
+wait 30
+expect note 60
+midi TRS 90 3E 60
+midi TRS 80 3E 00
+wait 30
+expect note 67
+midi TRS 80 3C 00
+midi TRS 80 43 00
+wait 30
+# Whizzer's Poly flag skips fallback. The remaining wind key still takes
+# priority over an attempted panel note until it is released.
+midi TRS C0 05 00
+midi TRS 90 3C 60
+midi TRS 90 43 60
+midi TRS 80 43 00
+wait 30
+expect note 128
+expect gate 0
+key 7 down
+wait 30
+expect note 128
+key 7 up
+midi TRS 80 3C 00
+wait 30
+# Whizzer accepts Mono with a nonzero count during a sounding phrase.
+midi TRS 90 3C 60
+midi TRS 90 43 60
+midi TRS B0 7E 10
+wait 30
+expect note 67
+midi TRS 80 43 00
+wait 30
+expect note 60
+# A zero-value mode change silences the voice and clears held owners.
+midi TRS B0 7F 00
+wait 30
+expect note 128
+expect gate 0
+midi TRS 90 3C 60
+midi TRS B0 7F 00
+midi TRS B0 78 01
+midi TRS B0 7B 01
+midi TRS B0 7E 11
+wait 30
+expect note 60
+midi TRS B0 7E 00
+wait 30
+expect note 128
+# Omni mode messages release exactly like All Notes Off, including Hold 1.
+midi TRS B0 40 7F
+midi TRS 90 3C 60
+midi TRS B0 7D 01
+midi TRS B0 7C 00
+wait 30
+expect note 60
+midi TRS B0 40 00
+wait 30
+expect note 128
+midi TRS 90 3C 60
+midi TRS B0 7D 00
+wait 30
+expect note 128
+expect gate 0
+# AnaSquid's Fingered portamento engages only on overlapping notes.
+midi TRS C0 15 00
+midi TRS 90 3C 60
+wait 30
+expect portamento 0
+midi TRS 90 3E 60
+wait 30
+expect portamento 1
+midi TRS 80 3E 00
+wait 30
+expect note 60
+expect portamento 1
+midi TRS 80 3C 00
+midi TRS 90 3E 60
+wait 30
+expect portamento 0
+midi TRS 80 3E 00
+wait 30
+expect engine_failed 0
+
+# Select CC11 at the panel, leaving factory pressure assignments intact.
+tap HOME
+tap GLO
+turn SELECT 1
+wait 30
+expect breath_cc 2
+midi TRS B0 02 4A
+midi TRS B0 0B 30
+wait 30
+expect breath 74
+expect expression 48
+turn K1 1
+wait 30
+expect breath_cc 11
+expect breath 74
+expect expression 127
+shot expression-breath.png
+midi TRS B0 02 00
+wait 30
+expect breath 74
+midi TRS B0 0B 45
+wait 30
+expect breath 69
+expect expression 127
+key 7 down
+wait 30
+expect breath 96
+midi TRS B0 0B 3C
+wait 30
+expect breath 96
+midi TRS 90 3C 60
+wait 30
+expect note 60
+expect breath 60
+midi TRS 80 3C 00
+key 7 up
+wait 30
+expect note 128
+usbh plug Wind_Controller in
+wait 220
+expect usbh 2
+usbh midi B0 0B 55
+usbh midi 90 43 60
+wait 30
+expect breath 85
+expect note 67
+usbh unplug
+wait 60
+expect note 128
+midi TRS B0 79 00
+wait 30
+expect breath_cc 11
+expect breath 127
+turn K1 1
+wait 30
+expect breath_cc 0
+shot yamaha-breath.png
+midi TRS C0 03 00
+midi TRS B0 02 4A
+midi TRS B0 0B 3C
+wait 30
+expect breath 60
+expect expression 60
+midi TRS C0 00 00
+midi TRS B0 0B 50
+wait 30
+expect breath 60
+expect expression 80
+turn K1 1
+wait 30
+expect breath_cc 2
+midi TRS B0 0B 50
+midi TRS B0 02 6F
+wait 30
+expect breath 111
+expect expression 80
+expect engine_failed 0
+
+# Yamaha global breath table, including immediate remapping of the last raw value.
+expect breath_curve 0
+midi TRS B0 02 40
+wait 30
+expect breath 64
+turn SELECT 1
+turn K1 -20
+wait 30
+expect channel 0
+expect breath_curve -16
+expect breath 124
+shot breath-curve.png
+turn K1 32
+wait 30
+expect breath_curve 16
+expect breath 4
+turn SELECT -1
+turn K1 1
+wait 30
+expect breath_cc 11
+midi TRS B0 0B 30
+wait 30
+expect breath 1
+key 7 down
+wait 30
+expect breath 96
+midi TRS B0 0B 40
+turn SELECT 1
+turn K1 -32
+wait 30
+expect breath_curve -16
+expect breath 96
+midi TRS 90 3C 60
+wait 30
+expect note 60
+expect breath 124
+midi TRS B0 0B 00
+wait 30
+expect breath 0
+midi TRS B0 0B 7F
+wait 30
+expect breath 127
+midi TRS 80 3C 00
+key 7 up
+turn K1 16
+wait 30
+turn SELECT -1
+turn K1 -1
+turn SELECT 2
+wait 30
+expect breath_curve 0
+expect breath_cc 2
+expect engine_failed 0
+
+# Apply the WX lip curve to incoming pitch bend and keep Normal 14-bit.
+expect wx_expand 0
+shot wx-lip-normal.png
+midi TRS E0 01 46
+wait 30
+expect pitch_bend 8961
+midi TRS B0 79 00
+wait 30
+expect pitch_bend 8193
+turn K1 1
+wait 30
+expect pitch_bend 8192
+turn K1 -1
+wait 30
+expect pitch_bend 8193
+midi TRS E0 00 40
+wait 30
+turn K1 1
+wait 30
+expect wx_expand 1
+shot wx-lip-expand.png
+midi TRS E0 45 46
+wait 180
+expect pitch_bend 9492
+midi TRS E0 2A 46
+wait 40
+expect pitch_bend 9492
+turn K1 -1
+wait 30
+expect wx_expand 0
+expect pitch_bend 9002
+midi TRS E0 00 40
+wait 30
+turn K1 1
+wait 30
+midi TRS E0 00 39
+wait 180
+expect pitch_bend 6630
+# Disconnect during WX Expand. The target returns to the last surviving
+# raw bend and gets shaped once by the WX curve.
+ble link
+midi BLE E0 00 46
+wait 200
+expect pitch_bend 9492
+ble disconnect
+wait 200
+expect pitch_bend 6630
+midi TRS E0 00 7F
+midi TRS B0 79 00
+wait 180
+expect pitch_bend 8192
+
+# Save the wind setup explicitly, then restore it from flash at power-on.
+turn SELECT 1
+turn K1 2
+turn SELECT 1
+turn K1 1
+turn SELECT 1
+turn K1 4
+wait 30
+tap OCT-
+wait 30
+expect channel 2
+expect breath_cc 11
+expect breath_curve 4
+expect octave -1
+expect setup_save 0
+tap SAVE
+wait 40
+expect setup_save 1
+shot wind-setup-saved.png
+power
+wait 100
+expect channel 2
+expect breath_cc 11
+expect breath_curve 4
+expect octave -1
+expect wx_expand 1
+expect pitch_bend 8192
+expect bank 0
+expect program 0
+midi TRS B0 0B 40
+midi TRS 90 3C 60
+wait 30
+expect note 128
+midi TRS B2 0B 40
+midi TRS 92 3C 60
+wait 30
+expect breath 49
+expect note 60
+midi TRS 82 3C 00
+wait 30
+expect note 128
+
+# Failed writes leave the previous setup available on the next boot.
+tap GLO
+turn K1 1
+turn SELECT 3
+turn K1 -1
+wait 30
+expect channel 3
+expect wx_expand 0
+flash_fail 1
+tap SAVE
+wait 30
+expect setup_save 2
+expect channel 3
+flash_fail 0
+reboot
+wait 100
+expect channel 2
+expect breath_curve 4
+expect breath_cc 11
+expect octave -1
+expect wx_expand 1
+expect usbh 0
+expect engine_failed 0
+
+# Save the third breath choice alongside WX Expand, then verify the native
+# CC11 copy stays raw while the saved curve continues to apply to CC2.
+tap GLO
+turn SELECT 1
+turn K1 1
+wait 30
+expect breath_cc 0
+tap SAVE
+wait 40
+expect setup_save 1
+power
+wait 100
+expect breath_cc 0
+expect breath_curve 4
+expect wx_expand 1
+midi TRS C2 03 00
+midi TRS B2 02 40
+wait 30
+expect breath 49
+midi TRS B2 0B 40
+wait 30
+expect breath 64
+expect expression 64
+tap GLO
+turn SELECT 2
+turn K1 3
+wait 30
+expect breath_curve 7
+expect breath 64
+# Yamaha CC11 writes both expression and raw breath. Each value, along
+# with channel pressure, falls back when the newer input disconnects.
+midi TRS D2 36 00
+wait 1100
+ble link
+midi BLE B2 0B 00
+midi BLE B2 02 00
+midi BLE D2 71 00
+wait 45
+expect breath 0
+expect expression 0
+expect channel_pressure 113
+ble disconnect
+wait 45
+expect breath 64
+expect expression 64
+expect channel_pressure 54
+# A timed-out USB input can keep a wired note at zero expression until
+# fallback restores both controller values from the TRS input.
+midi TRS 92 3C 60
+midi USB FE
+midi USB B2 0B 00
+midi USB D2 71 00
+wait 40
+expect note 60
+expect expression 0
+expect channel_pressure 113
+wait 310
+expect note 60
+expect breath 64
+expect expression 64
+expect channel_pressure 54
+midi TRS 82 3C 00
+midi TRS B2 79 00
+wait 40
+expect note 128
+expect expression 127
+expect channel_pressure 0
+# Controller-only expiry takes the reset path and still restores live inputs.
+midi TRS B2 0B 48
+midi TRS D2 37 00
+midi USB FE
+midi USB B2 0B 00
+midi USB D2 71 00
+wait 40
+expect expression 0
+expect channel_pressure 113
+wait 310
+expect note 128
+expect breath 72
+expect expression 72
+expect channel_pressure 55
+# Voice-shaping CCs fall back independently even while a wired note is held.
+midi TRS B2 01 14
+midi TRS B2 04 32
+midi TRS B2 0D 1E
+midi TRS B2 10 28
+midi TRS 92 3C 60
+midi USB FE
+midi USB B2 01 7F
+midi USB B2 04 7F
+midi USB B2 0D 7F
+midi USB B2 10 7F
+wait 40
+expect note 60
+expect cc1 127
+expect cc4 127
+expect cc13 127
+expect cc16 127
+wait 310
+expect note 60
+expect cc1 20
+expect cc4 50
+expect cc13 30
+expect cc16 40
+# Yamaha CC121 clears CC1, CC4 and CC13 and preserves CC16.
+midi USB FE
+midi USB B2 10 7F
+midi TRS B2 79 00
+wait 40
+expect note 60
+expect cc1 0
+expect cc4 127
+expect cc13 64
+expect cc16 127
+wait 310
+expect note 60
+expect cc16 40
+midi TRS 82 3C 00
+wait 30
+expect note 128
+tap HOME
+tap GLO
+turn K1 1
+wait 30
+expect channel 3
+expect cc16 0
+expect engine_failed 0
