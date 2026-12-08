@@ -136,7 +136,10 @@ get("voice-files").addEventListener("change", () => {
     for (const [name, records] of imports) addLibrary(name, records);
     if (!targets[2].voices.length) {
       const windlist = imports.find(([name, records]) => /^best-of$/i.test(name) && records.length === WINDLIST_VOICES);
-      if (windlist) targets[2].voices = windlist[1].map(voice => voice.slice());
+      if (windlist) {
+        targets[2].voices = windlist[1].map(voice => voice.slice());
+        refreshSource("2");
+      }
     }
     refreshTarget();
     report(`Added ${imports.reduce((total, [, records]) => total + records.length, 0)} voices to the library.`);
