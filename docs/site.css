@@ -1,0 +1,68 @@
+:root {
+  color-scheme: dark;
+  --ink: #eef1e7;
+  --muted: #bec4b8;
+  --surface: #20251f;
+  --line: #424a3e;
+  --lcd: #a7cd28;
+  color: var(--ink);
+  background: #151914;
+  font: 16px/1.55 system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+.wrap { width: min(100% - 2rem, 66rem); margin-inline: auto; }
+.masthead { border-bottom: 1px solid var(--line); }
+.masthead .wrap, nav, footer { display: flex; gap: 1.25rem; flex-wrap: wrap; }
+.masthead .wrap { justify-content: space-between; align-items: center; padding-block: .85rem; }
+.wordmark { color: var(--lcd); font: bold 1.15rem ui-monospace, monospace; text-decoration: none; }
+a { color: inherit; text-underline-offset: .18em; }
+nav a, footer a { color: var(--muted); }
+h1 { font-size: clamp(2rem, 6vw, 3.5rem); letter-spacing: -.04em; line-height: 1.12; margin: 2.8rem 0 .7rem; }
+h2 { font-size: 1.4rem; margin-block: 0 .55rem; }
+p { margin-block: 0 .9rem; max-width: 72ch; }
+.intro, .footnote { color: var(--muted); }
+section { margin: 2.4rem 0; scroll-margin-top: 1rem; }
+code { font-family: ui-monospace, monospace; }
+iframe {
+  display: block;
+  width: 100%;
+  height: clamp(31rem, 64vw, 44rem);
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  background: var(--surface);
+  margin-block: 1rem .65rem;
+}
+.installer {
+  max-width: 42rem;
+  display: grid;
+  justify-items: start;
+  gap: .7rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 1.15rem;
+  border-radius: .65rem;
+}
+.installer p { margin: 0; overflow-wrap: anywhere; }
+label { display: block; font-weight: 600; }
+input, select, button { font: inherit; max-width: 100%; }
+select { padding: .35rem; }
+button {
+  background: var(--lcd);
+  color: #171d0a;
+  border: 1px solid transparent;
+  border-radius: .35rem;
+  padding: .45rem .8rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--lcd); outline-offset: 3px; }
+.package-info { font-family: ui-monospace, monospace; font-size: .8rem; }
+.footnote { font-size: .92rem; }
+.installer + .footnote { margin-top: .7rem; }
+progress { width: 100%; accent-color: var(--lcd); }
+#status:empty, #error:empty, .package-info:empty { display: none; }
+#error { color: #ffb19d; }
+footer { color: var(--muted); padding-block: 1rem 2.5rem; border-top: 1px solid var(--line); font-size: .9rem; }
