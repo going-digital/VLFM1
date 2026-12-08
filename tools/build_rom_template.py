@@ -15,7 +15,8 @@ from build_360 import PROFILE, stage
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BANK_BYTES = 352 * 1024
+# The compressed presets and the playable demo data share this flash slot.
+BANK_BYTES = 384 * 1024
 ASSETS = {
     "factory_bank": f"uint8_t factory_bank[{BANK_BYTES}]",
     "factory_bank_size": "uint32_t factory_bank_size",
@@ -29,6 +30,7 @@ ASSETS = {
     "factory_xg_voices": "struct fmpm_xg_voice factory_xg_voices[62]",
     "factory_tables": "struct rom_synth_tables factory_tables",
     "rom_pressure": "int16_t rom_pressure[0x4000]",
+    "demo_songs": "struct fmpm_demo_song demo_songs[ROM_DEMO_COUNT]",
 }
 
 
@@ -46,7 +48,9 @@ def stage_template(platform, output):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     platform, app = stage(platform, inputs, output)
-    declarations = '#include "core/synth.h"\nstruct rom_synth_tables { struct fmpm_synth_tables typed; };\n'
+    shutil.copy2(ROOT / "profiles/rom-only/demo.h", app / "rom_demo.h")
+    declarations = ('#include "core/synth.h"\n#include "rom_demo.h"\n'
+                    'struct rom_synth_tables { struct fmpm_synth_tables typed; };\n')
     mixer = ", ".join((2 ** ((8 - code) / 16)).hex() + "f" for code in range(16))
     (app / "factory_assets.inc").write_text(declarations + "".join(
         f"extern const {definition};\n" for definition in ASSETS.values()
@@ -56,7 +60,7 @@ def stage_template(platform, output):
         f"const {definition} = {{0}};\n" for definition in ASSETS.values()
     ))
     flags = app / "app.h"
-    source = re.sub(r"^#define FMPM_(?:FACTORY_\w+|CUSTOM_EFFECTS|DEMO_PLAYBACK) 1\n",
+    source = re.sub(r"^#define FMPM_(?:FACTORY_\w+|CUSTOM_EFFECTS) 1\n",
                     "", flags.read_text(), flags=re.M)
     flags.write_text("#define FMPM_ROM_ONLY 1\n" + source.replace('"VL FOR FM-1"', '"VLFM1 ROM"'))
     config = app / "fm1.toml"
@@ -97,7 +101,7 @@ def stage_template(platform, output):
     shutil.copy2(ROOT / "profiles/rom-only/room.inc", app / "rom_room.inc")
     canonical = (ROOT / "fm1" / "app.c").read_text()
     app_source = app / "app.c"
-    source = app_source.read_text().replace("#define FMPM_DEMO_PLAYBACK 1\n", "")
+    source = app_source.read_text()
     source = source.replace("sizeof(factory_bank)", "factory_bank_size")
     cache = "static PLAT_POOL struct fmpm_patch_cache fmpm_patch_scratch;"
     source = replace(source, cache, "enum { FMPM_BANK_STEPS = 12 };\n" + cache)

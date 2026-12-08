@@ -118,7 +118,7 @@ async function pressureWords(wasm) {
   return new Uint8Array(memory.buffer, offset, 0x8000).slice();
 }
 
-export async function localAssets(rom, curves, bank, pressure) {
+export async function localAssets(rom, curves, bankSize, pressure) {
   const [factory_initial, factory_post] = synthStartup();
   const pan = new DataView(new ArrayBuffer(128 * 4));
   const sends = new DataView(new ArrayBuffer(128 * 4));
@@ -138,10 +138,9 @@ export async function localAssets(rom, curves, bank, pressure) {
     curveData.setUint8(6 * i + 4, width);
   });
   const length = new DataView(new ArrayBuffer(4));
-  length.setUint32(0, bank.length, true);
+  length.setUint32(0, bankSize, true);
 
   return {
-    factory_bank: bank,
     factory_bank_size: new Uint8Array(length.buffer),
     factory_initial,
     factory_post,

@@ -2,6 +2,7 @@ import { readFirmware } from "./firmware.js";
 import { checkPresets, curveLayout, decodeBank, loadCodec, loadVoices, loadWindlist, packBank, readRomBanks, VOICE_BYTES, VOICE_COUNT } from "./rom-patches.js";
 import { BANK_CAPACITY, makePackage, makeRomOnlyPackage, unpackTemplate } from "./rom-package.js";
 import { localAssets } from "./rom-data.js";
+import { appendRomDemos, readRomDemos } from "./rom-demos.js";
 import { CAPTURE_BYTES, readMidiBank } from "./midi-bank.js";
 
 export function isMidiCapture(file) {
@@ -45,10 +46,12 @@ export async function buildFromRom({ template, rom, windlist, voices: edited, wa
   try {
     if (!template) {
       checkPresets(voices);
-      const packed = packBank(voices, null, curves, codec, manifest.slots.factory_bank.size, progress);
-      const assets = await localAssets(image, curves, packed, pressure);
-      const firmware = await makeRomOnlyPackage(scaffold, manifest, assets);
-      return { ...firmware, name: "VLFM1 ROM-only · ROM + Windlist", order, warnings: [], packedBytes: packed.length };
+      const demos = readRomDemos(image);
+      const packed = packBank(voices, null, curves, codec, manifest.slots.factory_bank.size - demos.size, progress);
+      const assets = await localAssets(image, curves, packed.length, pressure);
+      const firmware = await makeRomOnlyPackage(scaffold, manifest, { ...assets, ...appendRomDemos(packed, demos) });
+      return { ...firmware, name: "VLFM1 ROM-only · ROM + Windlist", order, warnings: [],
+        packedBytes: packed.length, demoCount: demos.demos.length };
     }
     const originals = decodeBank(layout.bank, curves, codec);
     const warnings = checkPresets(voices, originals);

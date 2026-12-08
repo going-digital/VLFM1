@@ -1388,7 +1388,7 @@
 +             * events. Still yield to the foreground under sustained load. */
 +            if (fmpm_demo.cursor)
 +                max_pending = 16u;
-+#if FMPM_NOISE_WORKER
++#if FMPM_NOISE_WORKER && !FMPM_ROM_ONLY
 +            else if (fmpm_live_tone_schedule())
 +                max_pending = 4u;
 +#endif

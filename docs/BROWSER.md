@@ -5,12 +5,12 @@ Open the [VLFM1 browser tools](https://going-digital.github.io/VLFM1/#build) wit
 ## Build from a VL-70m ROM
 
 1. Select your raw 1 MiB VL-70m ROM dump and the original `BEST-OF.LIB` from the Best of the Windlist page. [Norton Music](https://www.nortonmusic.com/VL70-m.html)
-2. Select **Build VLFM1 firmware**. The builder keeps both 128-voice banks in the ROM's order, then appends the 37 Windlist voices in the published order. It verifies all 293 decoded records and the package checksums.
+2. Select **Build VLFM1 firmware**. The builder keeps both 128-voice banks in the ROM's order, then appends the 37 Windlist voices in the published order. It verifies all 293 decoded records and the package checksums and extracts all ten onboard demos.
 3. Start the emulator, install the result, or download the `.fwsc`.
 
-The ROM and library stay on your computer. CPU-order and word-swapped dumps of the supported ROM revision both work, including images with changes inside its preset banks. The ROM-only scaffold on GitHub holds blank data slots and gives the compressed bank 352 KiB. The browser fills the synth tables, controller curves and voices from your files and generates the DSP startup and pressure data locally. [Scaffold source and licenses](rom-only/SOURCE.md)
+The ROM and library stay on your computer. CPU-order and word-swapped dumps of the supported ROM revision both work, including images with changes inside its preset banks. The ROM-only scaffold on GitHub holds blank data slots. The compressed presets and the decoded demo scores and temporary voices share a 384 KiB slot. The browser fills those slots and generates the DSP startup and pressure data locally. [Scaffold source and licenses](rom-only/SOURCE.md)
 
-The experimental 360 MHz ROM-only profile uses reconstructed startup and a lightweight stereo room reverb. It keeps the voice editor, external MIDI control and the FM-1 audio outputs. The capture-based effects and onboard demos are features of the full-effects profile. The two profiles can sound different.
+The experimental 360 MHz ROM-only profile uses reconstructed startup and a lightweight stereo room reverb for live voices and demos. Press **SEQ**, turn **SELECT** to choose a demo, then press **PLAY/STOP**. The full-effects profile uses capture-based effects, so it can sound different.
 
 ### Optional full-effects profile
 

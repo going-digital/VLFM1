@@ -411,6 +411,7 @@ static volatile struct fmpm_panel_requests fmpm_requests;
 static volatile struct fmpm_panel_view fmpm_display;
 static volatile bool fmpm_muted, fmpm_panic_pending;
 #if FMPM_DEMO_PLAYBACK
+#if !FMPM_ROM_ONLY
 struct fmpm_demo_song {
     const char *name;
     const uint8_t *score, *voice;
@@ -418,6 +419,7 @@ struct fmpm_demo_song {
 };
 
 #include "demo_assets.inc"
+#endif
 
 enum { DEMO_COUNT = sizeof(demo_songs) / sizeof(demo_songs[0]), DEMO_TAIL_TICKS = 125 };
 /* Score ticks are 1/96 second. At 44.1 kHz they are 3675 eighth-samples. */
@@ -1480,15 +1482,24 @@ static void fmpm_demo_advance(void)
 static void fmpm_demo_start(unsigned index)
 {
     const struct fmpm_demo_song *song = &demo_songs[index];
+    if (!song->events)
+        return;
+#if FMPM_ROM_ONLY
+    const uint8_t *score = factory_bank + song->score;
+    const uint8_t *voice = song->voice ? factory_bank + song->voice : NULL;
+#else
+    const uint8_t *score = song->score;
+    const uint8_t *voice = song->voice;
+#endif
     if (!fmpm_demo.cursor) {
         fmpm_demo.bank = fmpm_voice.performance.bank;
         fmpm_demo.program = fmpm_voice.performance.program;
     }
-    fmpm_demo.cursor = song->score;
+    fmpm_demo.cursor = score;
     fmpm_demo.remaining = song->events;
     fmpm_demo.elapsed = fmpm_demo.due = 0;
-    fmpm_demo_voices[0] = song->voice;
-    fmpm_demo_recall(fmpm_demo_voices, song->voice ? FMPM_CUSTOM_BANK : 0, 0);
+    fmpm_demo_voices[0] = voice;
+    fmpm_demo_recall(fmpm_demo_voices, voice ? FMPM_CUSTOM_BANK : 0, 0);
     fmpm_demo_advance();
 }
 
@@ -3203,7 +3214,7 @@ static unsigned fmpm_render_demo_parallel(int32_t *lr, unsigned frames, float ga
                    FMPM_DEMO_SBC_BATCH <= FMPM_EFFECT_BATCH,
                    "All render batches fit their work slots");
     const unsigned batch =
-#if FMPM_DEMO_PLAYBACK
+#if FMPM_DEMO_PLAYBACK && !FMPM_ROM_ONLY
         !fmpm_test_bypass_output_effects && fmpm_demo.cursor ? FMPM_WET_BATCH :
 #endif
         FMPM_DEMO_BATCH;
@@ -3350,7 +3361,7 @@ failed:
 #endif
 #endif
 
-#if FMPM_DEMO_PLAYBACK && FMPM_NOISE_WORKER
+#if FMPM_DEMO_PLAYBACK && FMPM_NOISE_WORKER && !FMPM_ROM_ONLY
 /* Use the tone-core schedule for the live presets verified with it. */
 static inline bool fmpm_live_tone_schedule(void)
 {

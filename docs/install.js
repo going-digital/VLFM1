@@ -164,7 +164,8 @@ async function buildFirmware(inputs) {
       effectWarnings.hidden = false;
     }
     const profile = base ? "Full-effects" : "ROM-only";
-    romStatus.textContent = `${profile} build ready. Verified 256 presets and 37 Windlist voices (${result.order}).`;
+    const demos = result.demoCount ? ` Includes ${result.demoCount} onboard demos.` : "";
+    romStatus.textContent = `${profile} build ready. Verified 256 presets and 37 Windlist voices (${result.order}).${demos}`;
     useFirmware(result);
     return true;
   } catch (error) {

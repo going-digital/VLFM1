@@ -17,6 +17,21 @@ export function isBulkReply(block, device, { address, size }) {
     block.at(-2) < 128 && yamahaChecksum(block.subarray(4, -1)) === 0;
 }
 
+// Invert the H8 preset unpacker's maps, discarding MIDI-only working parameters.
+export function packMidiVoice(sections, maps) {
+  const record = new Uint8Array(VOICE_BYTES);
+  let offset = 0;
+  for (const [section, size] of [["header", 15], ["part", 50], ["effects", 98]]) {
+    const end = offset + size;
+    while (offset < end) {
+      record[offset] = sections[section][maps[offset]];
+      offset++;
+    }
+  }
+  record.set(sections.element, offset);
+  return record;
+}
+
 export function readMidiBank(bytes, tables) {
   if (bytes.length !== CAPTURE_BYTES) {
     throw new Error("Expected a complete MIDI voice set containing both VL-70m preset banks.");
@@ -24,13 +39,7 @@ export function readMidiBank(bytes, tables) {
   const voices = [];
   let at = 0;
   const device = bytes[2];
-  // These maps are the H8 preset unpacker's inverses. The MIDI part block
-  // carries extra working parameters that do not belong in a ROM record.
-  const map = {
-    header: tables.subarray(137, 152),
-    part: tables.subarray(152, 202),
-    effects: tables.subarray(202, 300),
-  };
+  const maps = tables.subarray(137, 300);
   for (let slot = 0; slot < PRESET_COUNT; slot++) {
     const bank = slot >> 7;
     const program = slot & 127;
@@ -52,13 +61,7 @@ export function readMidiBank(bytes, tables) {
     if (sections.part[1] !== 33 || sections.part[2] !== bank || sections.part[3] !== program) {
       throw new Error(`The MIDI capture is missing Preset ${bank + 1}:${program + 1} or has it out of order.`);
     }
-    const record = new Uint8Array(VOICE_BYTES);
-    let offset = 0;
-    for (const [section, offsets] of Object.entries(map)) {
-      for (const address of offsets) record[offset++] = sections[section][address];
-    }
-    record.set(sections.element, offset);
-    voices.push(record);
+    voices.push(packMidiVoice(sections, maps));
   }
   return voices;
 }
