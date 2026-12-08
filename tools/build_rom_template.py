@@ -58,11 +58,10 @@ def stage_template(platform, output):
     flags = app / "app.h"
     source = re.sub(r"^#define FMPM_(?:FACTORY_\w+|CUSTOM_EFFECTS|DEMO_PLAYBACK) 1\n",
                     "", flags.read_text(), flags=re.M)
-    flags.write_text(source.replace('"VL FOR FM-1"', '"VLFM1 ROM"'))
+    flags.write_text("#define FMPM_ROM_ONLY 1\n" + source.replace('"VL FOR FM-1"', '"VLFM1 ROM"'))
     config = app / "fm1.toml"
     source = replace(config.read_text(), 'o2 = ["core/*.c"]', 'o2 = ["core/*.c", "rom_slots.c"]')
     source = re.sub(r"^app_end = .*", "app_end = 0xB8000", source, flags=re.M)
-    source = replace(source, 'cache_ram_ways = 0', 'cache_ram_ways = 7')
     source = replace(source, 'usb_product = "VL for FM-1"', 'usb_product = "VLFM1 ROM"')
     config.write_text(source)
     core = app / "core"
@@ -99,7 +98,6 @@ def stage_template(platform, output):
     canonical = (ROOT / "fm1" / "app.c").read_text()
     app_source = app / "app.c"
     source = app_source.read_text().replace("#define FMPM_DEMO_PLAYBACK 1\n", "")
-    source = replace(source, '#include "factory_assets.inc"', '#include "factory_assets.inc"\n#include "rom_room.inc"')
     source = source.replace("sizeof(factory_bank)", "factory_bank_size")
     cache = "static PLAT_POOL struct fmpm_patch_cache fmpm_patch_scratch;"
     source = replace(source, cache, "enum { FMPM_BANK_STEPS = 12 };\n" + cache)
@@ -110,18 +108,6 @@ def stage_template(platform, output):
     source = source[:at] + canonical[canonical_start:canonical_end] + source[source.index(after, at):]
     source = source.replace("bank_step = select % 6 + enter;", "bank_step = select % 12 + enter;")
     source = source.replace("bank_step + bank_step) % 6;", "bank_step + bank_step) % 12;")
-    source = replace(source, "        for (uint32_t j = 0; j < count; ++j, ++i) {\n            fmpm_audio.gain",
-                     "        const uint8_t *part = fmpm_voice.performance.preset.part;\n"
-                     "        float room_send = (float)part[0x13] * (fader / 127.0f);\n"
-                     "        for (uint32_t j = 0; j < count; ++j, ++i) {\n            fmpm_audio.gain")
-    source = replace(source, "            float direct = (mono[j] * fader) * fmpm_audio.gain;\n"
-                     "            lr[2 * i] = fmpm_audio_word(direct * pan[0]);\n"
-                     "            lr[2 * i + 1] = fmpm_audio_word(direct * pan[1]);",
-                     "            float left = mono[j] * fader * pan[0];\n"
-                     "            float right = mono[j] * fader * pan[1];\n"
-                     "            rom_room_sample(mono[j] * room_send, &left, &right);\n"
-                     "            lr[2 * i] = fmpm_audio_word(left * fmpm_audio.gain);\n"
-                     "            lr[2 * i + 1] = fmpm_audio_word(right * fmpm_audio.gain);")
     app_source.write_text(source)
     return platform, app
 

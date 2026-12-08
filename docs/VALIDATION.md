@@ -22,6 +22,19 @@ The physical cold-recall sweep sent Program Change and Note On together in a sin
 
 Grunge, Ossyncro and kEWI 02 reproduced the failures on both controllers. BellMike had one intermittent hold on CC2. All 28 repeated recalls with the destination group already cached completed without misses or holds. Cold recalls remain a development issue on the physical FM-1.
 
+## Browser-built ROM-only profile
+
+Build `D42A0D3D` runs the ROM-only room mixer through the dual-core renderer and stages live audio in two 256-frame blocks. The browser assembled the tested image locally from the stock ROM and BEST-OF.LIB.
+
+The physical FM-1 ran at 360 MHz with its speaker muted. Each preset played a 2.2-second held note with varying breath and pitch bend over USB MIDI. All 586 trials selected the expected preset, received all scheduled performance messages and produced USB audio. Host capture reported zero timestamp gaps and zero missing frames across 26 captures.
+
+| Breath input | Presets tested | Missed refills | USB holds | Median of mean render times |
+| --- | ---: | ---: | ---: | ---: |
+| CC2 | 293 | 0 | 0 | 4.74 ms |
+| CC11 | 293 | 0 | 0 | 4.75 ms |
+
+All 293 preset renders matched the previous ROM-only build bit for bit in offline replay.
+
 ## Additional limitations
 
 - The synth is monophonic. It accepts external velocity and uses fixed audition velocity and breath for the panel keys in the standard profile.

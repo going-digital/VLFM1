@@ -116,15 +116,23 @@ static FMPM_DSP_RAM_CODE bool smooth_fast_pairs(struct fmpm_dsp *v)
         unsigned pair = (unsigned)__builtin_ctz(moving);
         unsigned bit = 1u << pair;
         unsigned first = fast_indices[pair * 2], second = fast_indices[pair * 2 + 1];
+        unsigned first_bit = 1u << (pair * 2);
+        unsigned second_bit = first_bit << 1;
+        unsigned stationary = v->transition_timing ? 0 : v->stationary_fast_smoother;
         /* Read both currents before committing either update. */
         uint32_t current_a = smooth_current(v, first);
         uint32_t current_b = smooth_current(v, second);
-        uint32_t a = smooth_update(v, first, current_a, rates[pair * 2], 0xc00945a0);
-        uint32_t b = smooth_update(v, second, current_b, rates[pair * 2 + 1], 0xc00945a0);
+        uint32_t a = stationary & first_bit ? current_a : smooth_update(v, first, current_a, rates[pair * 2], 0xc00945a0);
+        uint32_t b = stationary & second_bit ? current_b : smooth_update(v, second, current_b, rates[pair * 2 + 1], 0xc00945a0);
         a = flushes(a) ? 0 : a;
         b = flushes(b) ? 0 : b;
-        /* Rounding can leave a coefficient stationary before it reaches its target. */
-        if (a == current_a && b == current_b) {
+        /* Track settling separately even when the other half of the pair moves. */
+        if (a == current_a)
+            stationary |= first_bit;
+        if (b == current_b)
+            stationary |= second_bit;
+        v->stationary_fast_smoother |= (uint16_t)stationary;
+        if ((stationary & (first_bit | second_bit)) == (first_bit | second_bit)) {
             v->moving_smoother_pairs &= ~bit;
             continue;
         }

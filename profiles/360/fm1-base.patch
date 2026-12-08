@@ -778,37 +778,12 @@
          for (i = 0; i < 2u * m; i++)
 --- /dev/null
 +++ b/device/dry_demo_refill.h
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,189 @@
 +/* Foreground demo rendering stages PCM. The audio interrupt feeds the DAC
 + * and the USB capture ring on the same clock when recording. */
 +#include "dry_pcm.h"
 +
-+static bool dry_demo_can_queue(bool capture)
-+{
-+    return !radio_quiet && (capture || !uac.alt)
-+#if FELUCCA_UAC_OUT
-+        && !uo.alt
-+#endif
-+#if FM1B_BT_AUDIO
-+        && !bta_streamed && plat_bta_state() != PLAT_BTA_STREAMING
-+#endif
-+        ;
-+}
-+
-+static void dry_demo_capture(int32_t *pcm)
-+{
-+    if (!pcm) {
-+        memset(aside, 0, sizeof aside);
-+        pcm = aside;
-+    }
-+    const uint32_t pos = master_pos;
-+    const uint32_t gain = APP_GAIN(pos);
-+    uac_render_start();
-+    for (unsigned offset = 0; offset < HALF_FRAMES; offset += REND_FRAMES)
-+        uac_mix(pcm + 2u * offset, REND_FRAMES, gain, pos, uac_full != 0, usb_play_q12);
-+}
-+
-+/* Live playback has drained before a demo can arm. Its two PCM slots can
++/* Live playback has drained before a demo can arm. Its PCM slots can
 + * extend the demo queue without taking space from the score's effects. */
 +static uint32_t *dry_demo_slot(unsigned cursor)
 +{
@@ -822,7 +797,7 @@
 +{
 +    const bool wet = !fmpm_test_bypass_output_effects;
 +    const bool capture = wet && uac.alt;
-+    if (fmpm_requests.demo_action < 2 || fmpm_demo.cursor || !dry_demo_can_queue(capture))
++    if (fmpm_requests.demo_action < 2 || fmpm_demo.cursor || !pcm_can_stage(capture))
 +        return false;
 +    dry_demo.capture = capture;
 +    fmpm_demo_wet_conflict = false;
@@ -866,7 +841,7 @@
 +        irq_restore(flags);
 +        return false;
 +    }
-+    if (!dry_demo_can_queue(dry_demo.capture)) {
++    if (!pcm_can_stage(dry_demo.capture)) {
 +        /* Finish the available PCM, then resume at the same score position
 +         * with the new output route and the full effect pool. */
 +        dry_demo.finished = true;
@@ -971,7 +946,7 @@
 +        fm1b_dbg.late += dropped;
 +    }
 +    if (dry_demo.capture && !radio_quiet)
-+        dry_demo_capture((int32_t *)packet);
++        pcm_capture((int32_t *)packet);
 +    if (!dry_demo_copy(half, packet)) {
 +        ++audio_xruns;
 +        ++fm1b_dbg.late;
@@ -1172,7 +1147,7 @@
  
  #define DBG_MAGIC 0x44424731u                       /* "DBG1": read with `fm1t memr` */
  struct fm1b_dbg {
-@@ -57,12 +60,52 @@
+@@ -57,12 +60,61 @@
  void plat_bta_job_keep(int on) { (void)on; }
  uint32_t plat_bta_job_inline(void) { return 0; }
  #endif
@@ -1196,10 +1171,19 @@
 +    bool playing, capture;
 +    uint32_t armed_at, prime_us, low_water, empty;
 +} dry_demo;
++#endif
++#if FM1B_AUDIO_AHEAD && (FMPM_DRY_QUEUE || FMPM_ROM_ONLY)
++#define FMPM_LIVE_QUEUE 1
 +/* A capture session that uses the demo queue can continue tapping the
 + * staged block at DAC time after the queue releases its history. */
 +static bool capture_at_commit;
-+enum { USB_LIVE_BLOCKS = 2 };
++#if defined(FMPM_PATCH_ZX0) && !FMPM_ROM_ONLY
++/* Reserve four blocks for cold preset recall and sustained controls. The
++ * power-of-two ring keeps positions valid across unsigned wrap. */
++enum { USB_LIVE_CAPACITY = 4, USB_LIVE_BLOCKS = 4 };
++#else
++enum { USB_LIVE_CAPACITY = 2, USB_LIVE_BLOCKS = 2 };
++#endif
 +static int32_t usb_live_pcm[USB_LIVE_BLOCKS][HALF_WORDS];
 +#endif
 +#if FM1B_CPU_396
@@ -1209,7 +1193,7 @@
 +static uint32_t clock_trial_started;
 +
 +static bool consume_clock_trial(void)
-+{
+ {
 +    bool armed = clock_trial_token.magic == FM1_CLOCK_TRIAL_MAGIC &&
 +                 clock_trial_token.check == ~FM1_CLOCK_TRIAL_MAGIC;
 +    clock_trial_token.magic = 0;
@@ -1218,7 +1202,7 @@
 +}
 +#endif
 +static void render_block_mode(int32_t *o, bool defer_usb)
- {
++{
      uint32_t t0 = fm1_ticks(), us, budget = HALF_FRAMES * 1000000u / FS;
      fm1b_dbg.in_audio = 1;
  #if FELUCCA_UAC
@@ -1227,7 +1211,7 @@
                                                       * calibrates, when a fetch can come back corrupted; a CTL-1 crashed
                                                       * so, returning to a garbled address, 0.6 s into each start) */
          uac_render_start();
-@@ -87,10 +130,11 @@
+@@ -87,10 +139,11 @@
              } else {
                  app_render(o + 2u * k, REND_FRAMES, full ? 4096u : gain);
              }
@@ -1242,7 +1226,7 @@
  #if FM1B_BT_AUDIO
  #ifdef APP_BT_FRAMES
              bta_streamed = (uint8_t)own_bta_feed(app_bt_frames(o + 2u * k, REND_FRAMES), REND_FRAMES);   /* (the app's
-@@ -98,15 +142,36 @@
+@@ -98,15 +151,36 @@
  #else
              bta_streamed = (uint8_t)own_bta_feed(o + 2u * k, REND_FRAMES);
  #endif
@@ -1253,11 +1237,9 @@
                      o[2u * k + i] = 0;
              }
  #endif
--        }
--    }
 +#endif
-+        }
-+    }
+         }
+     }
 +#if FMPM_DEMO_PLAYBACK
 +    bool demo_active = fmpm_demo.cursor != NULL;
 +    if (
@@ -1281,7 +1263,7 @@
  #ifdef APP_OVERLOAD
      if (us > budget * 9u / 10u)
          app_overload();                             /* over 90 % of its time: the app sheds what it can */
-@@ -123,6 +188,11 @@
+@@ -123,6 +197,11 @@
      fm1b_dbg.in_audio = 0;
  }
  
@@ -1293,7 +1275,7 @@
  #ifndef FM1B_AUDIO_ASIDE
  #define FM1B_AUDIO_ASIDE 0                          /* fm1.toml audio_aside = true: 1 */
  #endif
-@@ -134,30 +204,117 @@
+@@ -134,30 +213,148 @@
                                                       * FM1B_AUDIO_ASIDE 0 (the default): straight into the DMA's half */
  #endif
  
@@ -1301,8 +1283,35 @@
 +#include "a2dp_refill.h"
 +#endif
 +
++#if FMPM_LIVE_QUEUE
++static bool pcm_can_stage(bool capture)
++{
++    return !radio_quiet && (capture || !uac.alt)
++#if FELUCCA_UAC_OUT
++        && !uo.alt
++#endif
++#if FM1B_BT_AUDIO
++        && !bta_streamed && plat_bta_state() != PLAT_BTA_STREAMING
++#endif
++        ;
++}
++
++static void pcm_capture(int32_t *pcm)
++{
++    if (!pcm) {
++        memset(aside, 0, sizeof aside);
++        pcm = aside;
++    }
++    const uint32_t pos = master_pos;
++    const uint32_t gain = APP_GAIN(pos);
++    uac_render_start();
++    for (unsigned offset = 0; offset < HALF_FRAMES; offset += REND_FRAMES)
++        uac_mix(pcm + 2u * offset, REND_FRAMES, gain, pos, uac_full != 0, usb_play_q12);
++}
++
 +#if FMPM_DRY_QUEUE
 +#include "dry_demo_refill.h"
++#endif
 +#include "usb_live_refill.h"
 +#endif
 +
@@ -1329,6 +1338,8 @@
 +            dry_demo_commit(half, entered, gap);
 +            return;
 +        }
++#endif
++#if FMPM_LIVE_QUEUE
 +        if (usb_live.active) {
 +            usb_live_commit(half, entered, gap);
 +            return;
@@ -1336,7 +1347,7 @@
 +        if (capture_at_commit && !uac.alt)
 +            capture_at_commit = false;
 +        if (capture_at_commit && !radio_quiet)
-+            dry_demo_capture(aside);
++            pcm_capture(aside);
 +#endif
 +#if FM1B_BT_AUDIO
 +        ok = audio_commit_bluetooth(half, bta_streamed);
@@ -1346,17 +1357,19 @@
 +#if FMPM_DRY_QUEUE
 +        if (ok && dry_demo_arm(entered)) {
 +            if (dry_demo.capture && !capture_at_commit)
-+                dry_demo_capture(NULL);
++                pcm_capture(NULL);
 +            consecutive_pending = 0;
 +            return;
 +        }
++#endif
++#if FMPM_LIVE_QUEUE
 +        if (ok && usb_live_can_queue()) {
 +            consecutive_pending = 0;
 +            usb_live_start();
 +            return;
 +        }
 +#endif
-+#if FMPM_DRY_QUEUE
++#if FMPM_LIVE_QUEUE
 +        render_block_mode(aside, capture_at_commit);
 +#else
 +        render_block(aside);
@@ -1423,7 +1436,7 @@
          if (!ok) {
  #elif FM1B_AUDIO_ASIDE
          uint32_t ok;
-@@ -174,6 +331,9 @@
+@@ -174,6 +371,9 @@
  #endif
              fm1b_dbg.late++;                         /* the DMA moved on while we rendered */
              audio_xruns++;
@@ -1433,17 +1446,17 @@
          }
      }
  }
-@@ -185,6 +345,9 @@
+@@ -185,6 +385,9 @@
      for (i = 0; i < 2u * HALF_WORDS; i++)
          abuf[i] = 0;
      fm1_audio_init(abuf, HALF_WORDS, isr_alnk0, 3);
-+#if FMPM_DRY_QUEUE
++#if FMPM_LIVE_QUEUE
 +    fm1_irq_attach(FM1_IRQ_SOFT0 + USB_LIVE_SOFT_IRQ, isr_usb_live, 2);
 +#endif
  }
  
  static void audio_silence(void)                     /* IRQs off (flash erase): the DMA would loop stale audio */
-@@ -215,6 +378,8 @@
+@@ -215,6 +418,8 @@
  void fm1_timer5_irq(void)
  {
      static uint32_t sub, t5_prev;
@@ -1452,7 +1465,7 @@
      fm1_timer5_ack();
      {
          uint32_t now = fm1_ticks(), gap = (now - t5_prev) / FM1_TICKS_PER_US;
-@@ -306,6 +471,8 @@
+@@ -306,6 +511,8 @@
              fm1_ms++;
          }
      }
@@ -1461,7 +1474,7 @@
  }
  extern void isr_timer5(void);
  
-@@ -511,7 +678,7 @@
+@@ -511,7 +718,7 @@
  #else
  #define DS_REQUEST(p, n) 0
  #endif
@@ -1470,7 +1483,7 @@
  static char *log_dec(char *b, uint32_t v)            /* v in decimal at b; the end */
  {
      char t[10];
-@@ -524,7 +691,6 @@
+@@ -524,7 +731,6 @@
          *b++ = t[--n];
      return b;
  }
@@ -1478,7 +1491,7 @@
  
  /* a readout for development over USB-MIDI: F0 7D 4C 47 F7 ("LG") asks; the answer is one frame per line,
   * F0 7D 4C 47 <ASCII> F7: the last crash (count, vector, pc, rets, sp, uptime), the crash history kept in flash (its
-@@ -558,12 +724,171 @@
+@@ -558,12 +764,173 @@
      f[n++] = 0xF7;
      ota_wire_send(f, n);
  }
@@ -1576,7 +1589,7 @@
 +        return 1;
 +    }
 +#endif
-+#if FMPM_DRY_QUEUE
++#if FMPM_LIVE_QUEUE
 +    if (n == 4 && p[3] == 15) {
 +        memcpy(b, "USB recovered ", 14);
 +        *log_dec(b + 14, usb_live_recovered) = 0;
@@ -1584,6 +1597,8 @@
 +        log_line_send("end");
 +        return 1;
 +    }
++#endif
++#if FMPM_DRY_QUEUE
 +    if (p[3] == 14u && n == 4) {
 +        log_line_send(fmpm_demo_wet_conflict ? "demo buffer history conflict" : "normal demo buffer");
 +        log_line_send("end");
@@ -1651,7 +1666,7 @@
      if (fm1_crash.magic == FM1_CRASH_MAGIC) {
          const uint32_t v[6] = {fm1_crash.count, fm1_crash.vec, fm1_crash.pc, fm1_crash.rets, fm1_crash.sp,
                                 fm1_crash.uptime_ms};
-@@ -1183,6 +1508,51 @@
+@@ -1183,6 +1550,51 @@
  }
  #endif
  
@@ -1703,7 +1718,7 @@
  /* an update (the upgrade command, F0 22 24 35 7F F7) or the soft key's UBOOT from the host begins, in the app's main
   * loop: the app stops cleanly first (APP_UPDATE_BEGIN: its transport stopped, its notes and MIDI let go), before
   * anything is staged or erased and before the restart. Asked once per pass until the app says it is done, and no
-@@ -1379,15 +1749,17 @@
+@@ -1379,15 +1791,17 @@
      stats_keep();                                   /* the debug stats' queue into the flash, a crash's snapshot
                                                       * (dbgstats.c): beside it, for the same reasons */
  #endif
@@ -1725,19 +1740,19 @@
          irq_restore(f);
      }
  #endif
-@@ -1463,6 +1835,11 @@
+@@ -1463,6 +1877,11 @@
          }
  #endif
          fm1_wdt_feed();
 +#if FMPM_DRY_QUEUE
 +        dry_demo_pump();
-+        if (usb_live.active && usb_live.write - usb_live.read < USB_LIVE_BLOCKS)
++        if (usb_live.active && usb_live.write - usb_live.read < USB_LIVE_CAPACITY)
 +            fmpm_demo_meter_defer = true;
 +#endif
  #if FELUCCA_USB_HOST
          usb_host_task(fm1_ms);                      /* the host's mode change and connecting (plat_usb_host) */
  #endif
-@@ -1515,7 +1892,11 @@
+@@ -1515,7 +1934,11 @@
              const uint8_t *p;
              uint32_t n;
              took = 0;
@@ -1750,20 +1765,20 @@
                                            DS_REQUEST(p, n) || remote_frame(p, n)
  #if FM1B_WIFI
                                            || wifi_frame(p, n)
-@@ -1546,6 +1927,12 @@
- #endif
+@@ -1547,6 +1970,12 @@
  #if FM1B_COMPANION
          comp_step();                                /* the companion: what a watched parameter did */
-+#endif
+ #endif
 +#if FM1B_CPU_396
 +        if (clock_trial_active && fm1_ms - clock_trial_started >= 180000u)
 +            clock_trial_requested = 2;
 +        if (clock_trial_requested && update_ready())
 +            clock_trial_restart(clock_trial_requested == 1);
- #endif
++#endif
          if (usb.ota_req && update_ready()) {        /* (the app stopped cleanly first, or its time is up) */
              usb.ota_req = 0;
-@@ -1563,7 +1950,7 @@
+             app_panic();                            /* silence: the update rewrites the flash */
+@@ -1563,7 +1992,7 @@
              if (flash_ok)
                  ota_session();                      /* returns only if nothing was committed */
  #if FM1B_CPU_396
@@ -2072,7 +2087,7 @@
  extern struct bootguard_s bootguard;
 --- /dev/null
 +++ b/device/usb_live_refill.h
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,135 @@
 +/* The low-priority render interrupt produces PCM. The I2S and USB
 + * interrupts can continue servicing hardware while that work runs. */
 +enum { USB_LIVE_SOFT_IRQ = 5 };
@@ -2089,7 +2104,11 @@
 +{
 +    /* Use the same low-priority producer and reserve for standalone
 +     * wired playback and USB capture, regardless of the selected voice. */
-+    return dry_demo_can_queue(true) && !fmpm_demo.cursor && fmpm_requests.demo_action < 2;
++    return pcm_can_stage(true)
++#if FMPM_DRY_QUEUE
++        && !fmpm_demo.cursor && fmpm_requests.demo_action < 2
++#endif
++        ;
 +}
 +
 +static void usb_live_start(void)
@@ -2106,7 +2125,7 @@
 +static void usb_live_commit_packet(unsigned half, int32_t *pcm, uint32_t now, uint32_t gap)
 +{
 +    if (!radio_quiet)
-+        dry_demo_capture(pcm);
++        pcm_capture(pcm);
 +    if (!audio_commit_samples(half, pcm)) {
 +        ++test_commit_late;
 +        ++audio_xruns;
@@ -2142,13 +2161,13 @@
 +{
 +    if (!usb_live.active || usb_live.finishing)
 +        return;
-+    for (unsigned block = 0; block < USB_LIVE_BLOCKS; ++block) {
++    for (unsigned block = 0; block < USB_LIVE_CAPACITY; ++block) {
 +        if (!usb_live_can_queue()) {
 +            usb_live.finishing = true;
 +            return;
 +        }
 +        unsigned write = usb_live.write;
-+        if (write - usb_live.read >= USB_LIVE_BLOCKS)
++        if (write - usb_live.read >= USB_LIVE_CAPACITY)
 +            return;
 +        render_block_mode(usb_live_pcm[write % USB_LIVE_BLOCKS], true);
 +        usb_live_publish(write);
@@ -2195,8 +2214,11 @@
 +    if (usb_live.finishing && read == usb_live.write) {
 +        usb_live.active = false;
 +        capture_at_commit = uac.alt != 0;
-+        if (!dry_demo_arm(now))
-+            render_block_mode(aside, capture_at_commit);
++#if FMPM_DRY_QUEUE
++        if (dry_demo_arm(now))
++            return;
++#endif
++        render_block_mode(aside, capture_at_commit);
 +    } else {
 +        fm1_soft_irq_raise(USB_LIVE_SOFT_IRQ);
 +    }

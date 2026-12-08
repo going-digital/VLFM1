@@ -92,6 +92,7 @@ struct fmpm_dsp {
     _Alignas(uint32_t) uint8_t memory[FMPM_DSP_END - FMPM_DSP_START];
     bool failed, skip_smoothing, blended_period_valid;
     uint8_t moving_smoother_pairs;
+    uint16_t stationary_fast_smoother;
     uint32_t stationary_smoother[(FMPM_DSP_PARAMETER_COUNT + 31u) / 32u];
     unsigned mode;
 #if defined(FMPM_COMPENSATED_DSP) && !defined(FMPM_FM1)

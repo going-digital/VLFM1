@@ -337,6 +337,19 @@ static FMPM_DSP_RAM_CODE __attribute__((noinline)) uint32_t waveguide_blended_wo
             return narrowed;
     }
     dsp_real a = waveguide_interpolate(v, bank, cursor, period_a);
+#ifdef FMPM_PATCH_ZX0
+    if (period_a == period_b && ds_hi(right) >= 0.5f && ds_hi(right) <= 1.0f &&
+        left == ds(1.0f - ds_hi(right), 0.0f)) {
+        /* These weights sum exactly to one. Away from a word boundary,
+         * the compensated blend keeps the same downward-rounded word. */
+        const uint32_t magnitude = (uint32_t)(a >> 32) & UINT32_C(0x7fffffff);
+        const uint32_t residual = (uint32_t)a & UINT32_C(0x7fffffff);
+        const uint32_t exponent = magnitude & UINT32_C(0x7f800000);
+        if (magnitude - UINT32_C(0x20000000) < UINT32_C(0x40000000) &&
+            residual >= exponent - (38u << 23) && residual < UINT32_C(0x7f800000))
+            return (uint32_t)fp_bits(v, a, 4);
+    }
+#endif
     if (!b_ready)
         b = period_a == period_b ? a : waveguide_interpolate(v, bank, cursor, period_b);
 #else

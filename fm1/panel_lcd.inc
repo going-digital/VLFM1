@@ -466,6 +466,36 @@ static void fmpm_draw_lcd_meter(unsigned breath, int top)
     }
 }
 
+static void fmpm_update_lcd_meter(unsigned before, unsigned after)
+{
+    char old_value[4], value[4];
+    fmpm_number(old_value, before);
+    fmpm_number(value, after);
+    unsigned old_width = text_w(&FONT_M, old_value);
+    unsigned value_width = text_w(&FONT_M, value);
+    unsigned width = (old_width > value_width ? old_width : value_width) + 2u * FONT_M.pad;
+    cv_begin(width, FONT_M.h, FMPM_LCD_GREEN);
+    cv_text(width - FONT_M.pad - value_width, 0, &FONT_M, value, FMPM_LCD_INK);
+    cv_blit(227u + FONT_M.pad - width, 128u);
+
+    unsigned old_lit = (16u * before + 63u) / 127u;
+    unsigned lit = (16u * after + 63u) / 127u;
+    if (old_lit == lit)
+        return;
+    unsigned first = old_lit < lit ? old_lit : lit;
+    unsigned end = old_lit < lit ? lit : old_lit;
+    unsigned left = 214u * first / 16u;
+    unsigned span = 214u * end / 16u - left;
+    cv_begin(span, 13, FMPM_LCD_GREEN);
+    for (unsigned i = first; i < end; ++i) {
+        unsigned x = 214u * i / 16u;
+        unsigned next = 214u * (i + 1u) / 16u;
+        cv_rect(x - left, 0, next - x - (i < 15u ? 2 : 0), 13,
+                i < lit ? FMPM_LCD_INK : FMPM_LCD_UNLIT);
+    }
+    cv_blit(13u + left, 155u);
+}
+
 static void fmpm_draw_lcd_input(int y, const felucca_font_t *font, const char *port, const char *octave)
 {
     int x = cv_text(13, y, font, "MIDI", FMPM_LCD_INK);

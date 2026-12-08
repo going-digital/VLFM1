@@ -2,6 +2,7 @@
 #include "coefficients.h"
 #include "dsp/locations.h"
 #include "memory.h"
+#include "patch_bank.h"
 
 #include <float.h>
 #if !defined(FMPM_RENDER_PIPELINE) || defined(PLAT_HOST)
@@ -443,6 +444,11 @@ int fmpm_dsp_parameter(struct fmpm_dsp *v, unsigned index, float value, bool tar
         v->moving_smoother_pairs |= pair;
 #ifdef FMPM_FM1
         v->stationary_smoother[index / 32u] &= ~(UINT32_C(1) << (index % 32u));
+        if (pair) {
+            unsigned first = 2u * (unsigned)__builtin_ctz(pair);
+            unsigned position = first + (index != fast_indices[first]);
+            v->stationary_fast_smoother &= (uint16_t)~(1u << position);
+        }
         if (affects_period)
             v->blended_period_valid = false;
 #endif

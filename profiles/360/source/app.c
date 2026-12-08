@@ -2745,9 +2745,31 @@ static void fmpm_render_output(float *mono, float *stereo, unsigned frames)
 #endif
     fmpm_mix_reverb(mono, stereo, frames);
 }
+#elif FMPM_ROM_ONLY
+#include "rom_room.inc"
+#define fmpm_test_bypass_output_effects false
+
+static void fmpm_render_output(float *mono, float *stereo, unsigned frames)
+{
+    const struct fmpm_performance *perf = &fmpm_voice.performance;
+    const uint8_t *part = perf->preset.part;
+    float pan[2];
+    fmpm_pan_gains(perf, pan);
+    float fader = fmpm_insert_fader(perf);
+    if (perf->bank == FMPM_CUSTOM_BANK)
+        fader *= (float)factory_send_gains[part[0x11] & 127][1] * (1.0f / 32768.0f);
+    const float room_send = (float)part[0x13] * (fader / 127.0f);
+    for (unsigned j = 0; j < frames; ++j) {
+        float direct = mono[j] * fader;
+        float left = direct * pan[0], right = direct * pan[1];
+        rom_room_sample(mono[j] * room_send, &left, &right);
+        stereo[2 * j] = left;
+        stereo[2 * j + 1] = right;
+    }
+}
 #endif
 
-#if FMPM_RENDER_PIPELINE && FMPM_FACTORY_REVERB
+#if FMPM_RENDER_PIPELINE && (FMPM_FACTORY_REVERB || FMPM_ROM_ONLY)
 enum { FMPM_DEMO_BATCH = 12 };
 enum { FMPM_WET_BATCH = 8, FMPM_WET_EDGE = 4 };
 enum { FMPM_EFFECT_BATCH = 16, FMPM_DEMO_SBC_BATCH = 12 };
@@ -2784,7 +2806,7 @@ static struct fmpm_effect_job fmpm_render_jobs[2] __attribute__((section(".noini
 static struct fmpm_effect_job fmpm_render_jobs[2];
 #endif
 
-#if FMPM_NOISE_WORKER
+#if FMPM_NOISE_WORKER && FMPM_FACTORY_REVERB
 static void fmpm_mix_dry(struct fmpm_effect_job *job, const float *mono)
 {
     float gains[2];
@@ -2857,10 +2879,13 @@ static void fmpm_effect_process(struct fmpm_effect_job *job)
     if (!fmpm_post_job(job, mono))
         return;
 #if FMPM_NOISE_WORKER
-    if (fmpm_test_bypass_output_effects)
+#if FMPM_FACTORY_REVERB
+    if (fmpm_test_bypass_output_effects) {
         fmpm_mix_dry(job, mono);
-    else
-        fmpm_wet_pcm(mono, job->stereo, job->output, job->count, job->gain);
+        return;
+    }
+#endif
+    fmpm_wet_pcm(mono, job->stereo, job->output, job->count, job->gain);
 #else
     fmpm_render_output(mono, job->stereo, job->count);
 #endif
@@ -3044,7 +3069,7 @@ static unsigned fmpm_render_parallel(int32_t *lr, unsigned frames, float gain)
     return written;
 }
 
-#if FMPM_DEMO_PLAYBACK && FMPM_NOISE_WORKER
+#if (FMPM_DEMO_PLAYBACK || FMPM_ROM_ONLY) && FMPM_NOISE_WORKER
 static void fmpm_demo_tone(struct fmpm_effect_job *job)
 {
     job->failed = fmpm_synth_render_tone(&fmpm_voice, job->tone, job->count) != 0;
@@ -3119,8 +3144,11 @@ static unsigned fmpm_render_demo_parallel(int32_t *lr, unsigned frames, float ga
                    FMPM_WET_BATCH <= FMPM_EFFECT_BATCH &&
                    FMPM_DEMO_SBC_BATCH <= FMPM_EFFECT_BATCH,
                    "All render batches fit their work slots");
-    const unsigned batch = fmpm_test_bypass_output_effects || !fmpm_demo.cursor
-        ? FMPM_DEMO_BATCH : FMPM_WET_BATCH;
+    const unsigned batch =
+#if FMPM_DEMO_PLAYBACK
+        !fmpm_test_bypass_output_effects && fmpm_demo.cursor ? FMPM_WET_BATCH :
+#endif
+        FMPM_DEMO_BATCH;
 #ifndef PLAT_HOST
     struct fmpm_tone_mailbox box = {0};
     bool streaming = !fmpm_test_bypass_output_effects &&
@@ -3325,14 +3353,14 @@ void app_render(int32_t *lr, uint32_t frames, uint32_t master_q12)
 
     uint32_t i = 0;
     float gain = (float)master_q12 * (1.0f / 4096.0f);
-#if FMPM_RENDER_PIPELINE && FMPM_FACTORY_REVERB
+#if FMPM_RENDER_PIPELINE && (FMPM_FACTORY_REVERB || FMPM_ROM_ONLY)
     if (!fmpm_muted && !fmpm_audio.failed) {
         if (!fmpm_audio.wx_expand
 #if FMPM_DEMO_PLAYBACK
             || fmpm_demo.cursor
 #endif
         ) {
-#if FMPM_DEMO_PLAYBACK && FMPM_NOISE_WORKER
+#if (FMPM_DEMO_PLAYBACK || FMPM_ROM_ONLY) && FMPM_NOISE_WORKER
             if (!plat_bta_streams() && plat_ms() >= 3500u
 #ifndef PLAT_HOST
                 && plat_cpu2_on()
@@ -3362,7 +3390,7 @@ void app_render(int32_t *lr, uint32_t frames, uint32_t master_q12)
             fmpm_audio.failed = true;
             break;
         }
-#if FMPM_FACTORY_REVERB
+#if FMPM_FACTORY_REVERB || FMPM_ROM_ONLY
         float stereo[128];
         fmpm_render_output(mono, stereo, count);
 #else
@@ -3378,7 +3406,7 @@ void app_render(int32_t *lr, uint32_t frames, uint32_t master_q12)
 #endif
         for (uint32_t j = 0; j < count; ++j, ++i) {
             fmpm_audio.gain += (gain - fmpm_audio.gain) * 0.004f;
-#if FMPM_FACTORY_REVERB
+#if FMPM_FACTORY_REVERB || FMPM_ROM_ONLY
             lr[2 * i] = fmpm_audio_word(stereo[2 * j] * fmpm_audio.gain);
             lr[2 * i + 1] = fmpm_audio_word(stereo[2 * j + 1] * fmpm_audio.gain);
 #else
@@ -3758,8 +3786,10 @@ void app_frame(void)
     bool status_changed = redraw || stats_changed || view.port != past->port ||
                           activity != fmpm_ui.previous_activity;
     if (status_changed || (view.breath != past->breath && now - fmpm_ui.meter_at >= 32u)) {
-        /* The numeric breath display and meter occupy the first 48 rows. */
-        fmpm_draw_status(&view, activity, status_changed ? 120 : 48);
+        if (status_changed)
+            fmpm_draw_status(&view, activity, 120);
+        else
+            fmpm_update_lcd_meter(past->breath, view.breath);
         past->breath = view.breath;
         fmpm_ui.meter_at = now;
         fmpm_ui.previous_activity = activity;
