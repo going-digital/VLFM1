@@ -5,9 +5,21 @@ const PRESET_COUNT = 256;
 const FRAME_OVERHEAD = 11;
 export const CAPTURE_BYTES = PRESET_COUNT * layout.reduce((sum, block) => sum + FRAME_OVERHEAD + block.size, 0);
 
+export function yamahaChecksum(bytes) {
+  return -bytes.reduce((sum, byte) => sum + byte, 0) & 127;
+}
+
+export function isBulkReply(block, device, { address, size }) {
+  return block.length === size + FRAME_OVERHEAD &&
+    block[0] === 0xf0 && block[1] === 0x43 && device < 16 && block[2] === device &&
+    block[3] === 0x57 && block[4] === (size >> 7) && block[5] === (size & 127) &&
+    address.every((byte, i) => block[6 + i] === byte) && block.at(-1) === 0xf7 &&
+    block.at(-2) < 128 && yamahaChecksum(block.subarray(4, -1)) === 0;
+}
+
 export function readMidiBank(bytes, tables) {
   if (bytes.length !== CAPTURE_BYTES) {
-    throw new Error("Expected a complete raw MIDI capture of both banks from capture_vl70m_bank.py.");
+    throw new Error("Expected a complete MIDI voice set containing both VL-70m preset banks.");
   }
   const voices = [];
   let at = 0;
@@ -29,11 +41,9 @@ export function readMidiBank(bytes, tables) {
       const end = at + size + FRAME_OVERHEAD;
       const block = bytes.subarray(at, end);
       at = end;
-      const valid = block[0] === 0xf0 && block[1] === 0x43 && device < 16 && block[2] === device &&
-        block[3] === 0x57 && block[4] === (size >> 7) && block[5] === (size & 127) &&
-        address.every((byte, i) => block[6 + i] === byte) && block.at(-1) === 0xf7 &&
-        block.at(-2) < 128 && !(block.subarray(4, -1).reduce((sum, byte) => sum + byte, 0) & 127);
-      if (!valid) throw new Error(`Invalid dump block at Preset ${bank + 1}:${program + 1}.`);
+      if (!isBulkReply(block, device, { address, size })) {
+        throw new Error(`Invalid dump block at Preset ${bank + 1}:${program + 1}.`);
+      }
       // Read by length so Andean's two high-bit Element bytes survive.
       const payload = block.subarray(9, -2);
       if (section === "element") sections.element = payload;

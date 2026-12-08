@@ -45,6 +45,8 @@ code { font-family: ui-monospace, monospace; }
   border-radius: .65rem;
 }
 fieldset.installer { min-inline-size: 0; margin-inline: 0; }
+#capture-settings { margin-top: .75rem; }
+#capture-progress { display: block; max-width: 42rem; margin-block: .75rem; }
 .legacy-package { margin-top: 1rem; }
 .legacy-package .installer { margin-top: .6rem; }
 .installer legend { padding-inline: .35rem; font-weight: 600; }
@@ -68,6 +70,7 @@ button:disabled { opacity: .55; cursor: default; }
 .footnote { font-size: .92rem; }
 .installer + .footnote { margin-top: .7rem; }
 progress { width: 100%; accent-color: var(--lcd); }
-#status:empty, #error:empty, #package-error:empty, #rom-status:empty, #rom-error:empty, .package-info:empty { display: none; }
-#error, #package-error, #rom-error { color: #ffb19d; }
+#status:empty, #error:empty, #package-error:empty, #rom-status:empty, #rom-error:empty, #capture-status:empty, #capture-error:empty,
+.package-info:empty { display: none; }
+#error, #package-error, #rom-error, #capture-error { color: #ffb19d; }
 footer { color: var(--muted); padding-block: 1rem 2.5rem; border-top: 1px solid var(--line); font-size: .9rem; }

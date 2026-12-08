@@ -7,12 +7,14 @@
   <title>VLFM1 · Play and install</title>
   <link rel="stylesheet" href="./site.css">
   <script type="module" src="./install.js"></script>
+  <script type="module" src="./midi-capture-ui.js"></script>
 </head>
 <body>
   <header class="masthead">
     <div class="wrap">
       <a class="wordmark" href="./">VLFM1</a>
       <nav aria-label="On this page">
+        <a href="#capture">Capture presets</a>
         <a href="#build">Build firmware</a>
         <a href="#emulator">Emulator</a>
         <a href="#install">Install</a>
@@ -22,14 +24,37 @@
 
   <main class="wrap">
     <h1>Play or install VLFM1</h1>
-    <p class="intro">Build VLFM1 from a VL-70m ROM or raw MIDI bank capture, add the Best of the Windlist library, then play or install the same firmware.</p>
+    <p class="intro">Build VLFM1 from a VL-70m ROM or a saved MIDI voice set, add the Best of the Windlist library, then play or install the same firmware.</p>
+
+    <section id="capture" aria-labelledby="capture-heading">
+      <h2 id="capture-heading">Capture both VL-70m preset banks</h2>
+      <p>Connect the Yamaha’s MIDI IN and OUT through a USB MIDI interface. Select VOICE mode and save any unsaved edits before capture changes programs.</p>
+      <button id="capture-connect" type="button" disabled>Connect to MIDI interface</button>
+      <fieldset class="installer" id="capture-settings" disabled hidden>
+        <legend>VL-70m MIDI connection</legend>
+        <label for="capture-input">Input from VL-70m MIDI OUT</label>
+        <select id="capture-input"></select>
+        <label for="capture-output">Output to VL-70m MIDI IN</label>
+        <select id="capture-output"></select>
+        <label for="capture-channel">Yamaha receive channel</label>
+        <input id="capture-channel" type="number" min="1" max="16" value="1" required>
+        <label for="capture-device">Yamaha device number</label>
+        <input id="capture-device" type="number" min="1" max="16" value="1" required>
+        <button id="capture-start" type="button" disabled>Capture 256 presets</button>
+      </fieldset>
+      <button id="capture-cancel" type="button" hidden>Cancel capture</button>
+      <progress id="capture-progress" max="256" aria-label="Presets captured" hidden></progress>
+      <p id="capture-status" role="status"></p>
+      <p id="capture-error" role="alert"></p>
+      <a id="capture-download" download="VL70m-preset-banks.syx" hidden>Save voice set (.syx)</a>
+    </section>
 
     <section id="build" aria-labelledby="build-heading">
       <h2 id="build-heading">Build from a VL-70m</h2>
-      <p>Select your preset source and <a href="https://www.nortonmusic.com/BEST-OF.LIB">BEST-OF.LIB</a>. A raw MIDI bank capture requires the full-effects base below. The experimental ROM-only profile uses reconstructed startup and room reverb. The full-effects base includes onboard demos and capture-based effects.</p>
+      <p>Select your preset source and <a href="https://www.nortonmusic.com/BEST-OF.LIB">BEST-OF.LIB</a>. A saved MIDI voice set requires the full-effects base below. The experimental ROM-only profile uses reconstructed startup and room reverb. The full-effects base includes onboard demos and capture-based effects.</p>
       <fieldset class="installer" id="rom-fields" disabled>
         <legend>Preset and Windlist files</legend>
-        <label for="rom">VL-70m ROM dump (1 MiB) or raw MIDI bank capture (.syx)</label>
+        <label for="rom">VL-70m ROM dump (1 MiB) or saved MIDI voice set (.syx)</label>
         <input id="rom" type="file" accept=".rom,.bin,.eprom,.syx" aria-describedby="capture-help">
         <p id="capture-help" class="footnote"><a href="https://github.com/going-digital/VLFM1/blob/main/docs/BROWSER.md#build-from-a-midi-bank-capture">How to capture both preset banks</a></p>
         <label for="windlist">Best of the Windlist library</label>
