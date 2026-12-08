@@ -1,0 +1,65 @@
+--- a/crates/fm1-core/src/lib.rs
++++ b/crates/fm1-core/src/lib.rs
+@@ -3087,7 +3087,7 @@
+                 };
+             }
+             27 if insn.entry.len == 4 => self.exec_raw(bus, RAW_POP_RETS_MASK, insn.raw as u32),
+-            16 | 18 | 19 | 21 | 22 | 27 | 32 | 39 | 40 | 41 => self.exec_raw(bus, pre.route as u8, insn.raw as u32),
++            16 | 18 | 19 | 21 | 22 | 27 | 32 | 39 | 40 | 41 | 42 => self.exec_raw(bus, pre.route as u8, insn.raw as u32),
+             17 =>
+             {
+                 // 4-byte offset loads/stores `R = [rB+#i]` / `[rB+#i] = R` with
+@@ -3538,6 +3538,15 @@
+                 self.rets = bus.read32(self.sp);
+                 self.sp = self.sp.wrapping_add(4);
+             }
++            42 => {
++                let dest = ((raw >> 28) & 0xe) as usize;
++                let a = self.regs[((raw >> 20) & 0xf) as usize];
++                let b = self.regs[((raw >> 24) & 0xf) as usize];
++                let high_b = if raw & 8 != 0 { b >> 16 } else { b };
++                let product = |x: u32, y: u32| (x as i16 as i32 * y as i16 as i32) as u32;
++                self.regs[dest] = product(a, b);
++                self.regs[dest + 1] = product(a >> 16, high_b);
++            }
+             41 => {
+                 let (d, a, b) = (((raw >> 28) & 0xf) as usize, ((raw >> 20) & 0xf) as usize, ((raw >> 24) & 0xf) as usize);
+                 self.regs[d] = match dsp_raw(raw as u64).unwrap() {
+@@ -3809,6 +3818,9 @@
+         (0x70, 0xe0) if (raw >> 16) & 0xff == 0x80 => pick(&REV8_CRAW, &REV8_PAIR_CRAW),
+         // `78..7b e0 0S DS`: rD = sat16(rS) (route 34)
+         (0x78..=0x7b, 0xe0) if (raw >> 16) & 0xfe == 0 => pick(&SAT16_CRAW, &SAT16_PAIR_CRAW),
++        // Two independent signed halfword products into an even register pair.
++        // Bit 3 selects the high lane of the second source for the upper product.
++        (0x71 | 0x79, 0xe5) if raw & 0x100f_0000 == 0x0002_0000 => Some(&PACKED_MUL_CRAW),
+         _ if dsp_raw(raw).is_some() => pick(&DSP_CRAW, &DSP_PAIR_CRAW),
+         _ => None,
+     }
+@@ -3845,6 +3857,10 @@
+         _ => None,
+     }
+ }
++static PACKED_MUL_CRAW: fm1_isa::IsaEntry = fm1_isa::IsaEntry {
++    name: "packed_mul_craw", syntax: "rH_rL = R.h,R.l *|* R.h|l,R.l (ssat)",
++    len: 4, count: 0, mask: 0, match_: 0, group: "alu", alt: &[], samples: &[], slots: &[],
++};
+ static DSP_CRAW: fm1_isa::IsaEntry = fm1_isa::IsaEntry {
+     name: "dsp_craw", syntax: "R = dsp(R, R) (raw)", len: 4, count: 0, mask: 0, match_: 0,
+     group: "alu", alt: &[], samples: &[], slots: &[],
+@@ -6763,6 +6779,7 @@
+             "mov2_craw" => 38,
+             "ssat_craw" => 39,
+             "dsp_craw" => 41,
++            "packed_mul_craw" => 42,
+             "byte_set_craw" => 40,
+             "rep_i_r" | "rep_i_i" => 29,
+             n if n.starts_with("fpu_") => ROUTE_FPU,
+@@ -7168,7 +7185,7 @@
+             // (exec_raw's: bit 0 min, bit 16 signed; MinMax's 0 smin, 1 smax, 2 umin, 3 umax)
+             kind: match (raw & 1 != 0, (raw >> 16) & 1 != 0) { (true, true) => 0, (false, true) => 1, (true, false) => 2, (false, false) => 3 },
+         }),
+-        21 | 22 | 27 | 39 | 40 | 41 => Some(Fast::Raw { route: route as u8, raw: raw as u32 }),
++        21 | 22 | 27 | 39 | 40 | 41 | 42 => Some(Fast::Raw { route: route as u8, raw: raw as u32 }),
+         26 if insn.entry.len == 4 => Some(Fast::PushMask { mask: ((raw >> 16) & 0xffff) as u16 }),
+         28 if insn.entry.len == 4 => Some(Fast::PopMask { mask: ((raw >> 16) & 0xffff) as u16 }),
+         35 => {

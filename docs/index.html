@@ -21,24 +21,32 @@
 
   <main class="wrap">
     <h1>Play or install VLFM1</h1>
-    <p class="intro">Use a VLFM1 <code>.fwsc</code> build to play the synth in your browser or install it on an M-VAVE FM-1.</p>
+    <p class="intro">Select your local VLFM1 build <strong>89351DDE</strong> to play it in the browser or install it on an M-VAVE FM-1.</p>
+    <div class="installer">
+      <label for="package">VLFM1 firmware file (.fwsc)</label>
+      <input id="package" type="file" accept=".fwsc">
+      <p id="package-info" class="package-info" aria-live="polite"></p>
+      <p id="package-error" role="alert"></p>
+    </div>
 
     <section id="emulator" aria-labelledby="emulator-heading">
       <h2 id="emulator-heading">Play in the browser</h2>
-      <p>Choose <strong>Open .fwsc…</strong> in the emulator and select your VLFM1 build. Press <strong>Start</strong>. Play the panel keys or select your wind controller under <strong>MIDI in</strong>.</p>
-      <iframe title="FM-1 hardware emulator" src="https://joakimeriksson.github.io/fm1-emu/#play"
-        allow="autoplay; midi" loading="lazy" referrerpolicy="no-referrer"></iframe>
-      <p class="footnote">Browser performance depends on your computer. <a href="https://joakimeriksson.github.io/fm1-emu/#play">Open fm1-emu in its own tab</a>.</p>
+      <div class="player-controls">
+        <button id="play" type="button" disabled>Start emulator</button>
+        <button id="emulator-connect" type="button">Connect MIDI controller</button>
+        <label id="emulator-midi-label" for="emulator-midi" hidden>MIDI input</label>
+        <select id="emulator-midi" hidden></select>
+      </div>
+      <p id="emulator-status" role="status">Choose a verified VLFM1 package first.</p>
+      <canvas id="panel" tabindex="0" aria-label="Emulated FM-1 panel" hidden></canvas>
+      <p class="footnote">Click the panel to play. Use A, W, S, E and the following keys for notes, Z and X for octave, and Space for PLAY. Drag or scroll a knob to turn it.</p>
     </section>
 
     <section id="install" aria-labelledby="install-heading">
       <h2 id="install-heading">Install on an FM-1</h2>
-      <p>Use Chrome or Edge. Connect the FM-1 with a USB data cable and leave it in USB device mode. Close other apps using its MIDI port, then choose a VLFM1 package and connect.</p>
+      <p>Use Chrome or Edge. Connect the FM-1 with a USB data cable and leave it in USB device mode. Close other apps using its MIDI port, then connect over MIDI.</p>
       <div class="installer">
-        <label for="package">VLFM1 firmware file</label>
-        <input id="package" type="file" accept=".fwsc">
-        <p id="package-info" class="package-info" aria-live="polite"></p>
-        <button id="connect" type="button">Connect over MIDI</button>
+        <button id="connect" type="button" disabled>Connect over MIDI</button>
         <div id="port-picker" hidden>
           <label for="port">FM-1 USB MIDI port</label>
           <select id="port"></select>

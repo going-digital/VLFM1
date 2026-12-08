@@ -1,6 +1,7 @@
-import { Updater, IS_MVAVE_LOADER, hasLoader } from "./vendor/fm1-base/fm1ota.js";
-import { checkUfw, logicalImage, productOf, sha256hex, ufwEntries } from "./vendor/fm1-base/fm1pkg.js";
+import { Updater, IS_MVAVE_LOADER } from "./vendor/fm1-base/fm1ota.js";
 import { livePorts, pairs } from "./vendor/fm1-base/fm1ports.js";
+import { readFirmware } from "./firmware.js";
+import { setFirmware } from "./emulator.js";
 
 const get = (id) => document.getElementById(id);
 const fileInput = get("package");
@@ -10,6 +11,7 @@ const port = get("port");
 const progress = get("progress");
 const status = get("status");
 const error = get("error");
+const packageError = get("package-error");
 let midi;
 let firmware;
 let busy = false;
@@ -24,7 +26,7 @@ function usbPairs(access) {
 
 function refreshControls() {
   fileInput.disabled = busy || reading;
-  connect.disabled = busy || reading || !navigator.requestMIDIAccess;
+  connect.disabled = busy || reading || !firmware || !navigator.requestMIDIAccess;
   port.disabled = busy;
   write.disabled = busy || reading || !firmware || !port.value;
 }
@@ -46,9 +48,11 @@ function refreshPorts() {
 
 fileInput.addEventListener("change", async () => {
   error.textContent = "";
+  packageError.textContent = "";
   status.textContent = "";
   get("package-info").textContent = "";
   firmware = null;
+  setFirmware(null);
   const [file] = fileInput.files;
   if (!file) {
     refreshControls();
@@ -58,20 +62,11 @@ fileInput.addEventListener("change", async () => {
   reading = true;
   refreshControls();
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const product = productOf(bytes);
-    if (product !== "FM-1_000") throw new Error("Choose a VLFM1 .fwsc build with package ID FM-1_000.");
-    const image = logicalImage(bytes);
-    checkUfw(image);
-    const parts = ufwEntries(image);
-    if (!parts[0]?.len || !parts[100]?.len || !hasLoader(image)) {
-      throw new Error("The package must contain an FM-1 application and its Felucca update loader.");
-    }
-    const hash = await sha256hex(bytes);
-    firmware = { name: file.name, product, image, hash };
-    get("package-info").textContent = `${file.name} · ${product} · SHA-256 ${hash}`;
+    firmware = await readFirmware(file);
+    setFirmware(firmware);
+    get("package-info").textContent = `${firmware.name} · SHA-256 ${firmware.hash}`;
   } catch (err) {
-    error.textContent = err.message;
+    packageError.textContent = err.message;
   } finally {
     reading = false;
     refreshControls();
@@ -79,6 +74,7 @@ fileInput.addEventListener("change", async () => {
 });
 
 connect.addEventListener("click", async () => {
+  if (!firmware) return;
   error.textContent = "";
   try {
     const connected = await navigator.requestMIDIAccess({ sysex: true });
@@ -139,8 +135,9 @@ function reportStep(step, detail, bytes) {
 }
 
 write.addEventListener("click", async () => {
+  if (!midi || busy || reading || !firmware) return;
   const selected = usbPairs(midi).find(({ input }) => input.id === port.value);
-  if (!selected || !firmware) return;
+  if (!selected) return;
 
   error.textContent = "";
   busy = true;

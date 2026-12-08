@@ -25,14 +25,14 @@ p { margin-block: 0 .9rem; max-width: 72ch; }
 .intro, .footnote { color: var(--muted); }
 section { margin: 2.4rem 0; scroll-margin-top: 1rem; }
 code { font-family: ui-monospace, monospace; }
-iframe {
-  display: block;
+.player-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-bottom: .7rem; }
+#panel {
   width: 100%;
-  height: clamp(31rem, 64vw, 44rem);
   border: 1px solid var(--line);
   border-radius: .65rem;
   background: var(--surface);
-  margin-block: 1rem .65rem;
+  margin-bottom: .65rem;
+  touch-action: none;
 }
 .installer {
   max-width: 42rem;
@@ -46,6 +46,7 @@ iframe {
 }
 .installer p { margin: 0; overflow-wrap: anywhere; }
 label { display: block; font-weight: 600; }
+[hidden] { display: none !important; }
 input, select, button { font: inherit; max-width: 100%; }
 select { padding: .35rem; }
 button {
@@ -63,6 +64,6 @@ button:disabled { opacity: .55; cursor: default; }
 .footnote { font-size: .92rem; }
 .installer + .footnote { margin-top: .7rem; }
 progress { width: 100%; accent-color: var(--lcd); }
-#status:empty, #error:empty, .package-info:empty { display: none; }
-#error { color: #ffb19d; }
+#status:empty, #error:empty, #package-error:empty, .package-info:empty { display: none; }
+#error, #package-error { color: #ffb19d; }
 footer { color: var(--muted); padding-block: 1rem 2.5rem; border-top: 1px solid var(--line); font-size: .9rem; }

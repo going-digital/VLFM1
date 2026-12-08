@@ -4,7 +4,7 @@ VLFM1 is a monophonic wind synthesizer for the **M-VAVE FM-1**, written in C. It
 
 - [User manual](USER_MANUAL.md) covers installation, USB mode, controllers, the panel, and Custom voices.
 - [Build instructions](docs/BUILDING.md) cover the 360 MHz firmware, the C simulator, and the optional ZX0 bank.
-- [Browser tools](docs/BROWSER.md) cover the FM-1 emulator and installation over Web MIDI.
+- [Play or install VLFM1 in the browser](https://going-digital.github.io/VLFM1/) using an approved local firmware package. [Browser instructions](docs/BROWSER.md)
 - [MIDI reference](docs/MIDI.md) covers supported Yamaha Native Format edits.
 - [Validation and known issues](docs/VALIDATION.md) records which builds passed which tests.
 - [Third-party notices](NOTICE.md) records dependency and asset provenance.
