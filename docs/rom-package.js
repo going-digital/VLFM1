@@ -4,6 +4,7 @@ import { checkUfw, productOf, sha256hex, ufwEntries } from "./vendor/fm1-base/fm
 
 export const BANK_CAPACITY = 233756;
 const BANK_OFFSET = 0x332f4;
+const PRESET_TABLE_OFFSET = 0x70610;
 const SIZE_IMMEDIATES = [0xb1dc, 0xd36a];
 const FLASH_APP = 0x4000;
 const SFC_KEY = 0x980f;
@@ -55,7 +56,11 @@ export function unpackTemplate(logicalImage) {
         layout.view.getUint32(offset, true) !== BANK_CAPACITY)) {
     throw new Error("Unexpected application layout for build 89351DDE.");
   }
-  return { ...layout, bank: layout.area.subarray(BANK_OFFSET, BANK_OFFSET + BANK_CAPACITY) };
+  return {
+    ...layout,
+    bank: layout.area.subarray(BANK_OFFSET, BANK_OFFSET + BANK_CAPACITY),
+    presetTables: layout.area.subarray(PRESET_TABLE_OFFSET, PRESET_TABLE_OFFSET + 1128),
+  };
 }
 
 function updateUfw(image, template) {

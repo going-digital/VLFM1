@@ -1,4 +1,4 @@
-import { buildFromRom } from "./rom-builder.js";
+import { buildFromRom, isMidiCapture } from "./rom-builder.js";
 
 self.onmessage = build;
 
@@ -21,7 +21,7 @@ async function build({ data }) {
   try {
     const [wasm, extra] = await Promise.all([
       asset("./vendor/salvador/salvador.wasm").then((response) => response.arrayBuffer()),
-      data.template ? null : romOnlyAssets(),
+      data.template || isMidiCapture(data.rom) ? null : romOnlyAssets(),
     ]);
     const firmware = await buildFromRom({ ...data, ...extra, wasm },
       (count, total) => self.postMessage({ count, total }));

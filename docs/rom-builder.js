@@ -1,13 +1,34 @@
 import { readFirmware } from "./firmware.js";
-import { checkPresets, decodeBank, loadCodec, loadVoices, packBank } from "./rom-patches.js";
+import { checkPresets, curveLayout, decodeBank, loadCodec, loadVoices, loadWindlist, packBank } from "./rom-patches.js";
 import { BANK_CAPACITY, makePackage, makeRomOnlyPackage, unpackTemplate } from "./rom-package.js";
 import { localAssets } from "./rom-data.js";
+import { CAPTURE_BYTES, readMidiBank } from "./midi-bank.js";
+
+export function isMidiCapture(file) {
+  return /\.syx$/i.test(file.name);
+}
 
 export async function buildFromRom({ template, rom, windlist, wasm, scaffold, manifest, pressure }, progress = () => {}) {
-  if (rom.size !== 1024 * 1024) throw new Error("Choose a raw 1 MiB VL-70m ROM dump.");
+  const midi = isMidiCapture(rom);
+  if (midi) {
+    if (!template) throw new Error("A MIDI bank capture needs the full-effects base package 89351DDE.");
+    if (rom.size !== CAPTURE_BYTES) throw new Error("Choose a complete raw capture of 256 VL-70m presets.");
+  } else if (rom.size !== 1024 * 1024) {
+    throw new Error("Choose a raw 1 MiB VL-70m ROM dump.");
+  }
   if (windlist.size !== 0xc00 + 37 * 0x60e) throw new Error("Choose the original 37-voice BEST-OF.LIB.");
-  const [romBytes, windlistBytes] = await Promise.all([rom.arrayBuffer(), windlist.arrayBuffer()]);
-  const { voices, order, curves, image } = await loadVoices(new Uint8Array(romBytes), new Uint8Array(windlistBytes));
+  const [source, library, base] = await Promise.all([
+    rom.arrayBuffer().then((bytes) => new Uint8Array(bytes)),
+    windlist.arrayBuffer().then((bytes) => new Uint8Array(bytes)),
+    template ? readFirmware(template) : null,
+  ]);
+  const layout = base ? unpackTemplate(base.image) : null;
+  const input = midi ? {
+    voices: [...readMidiBank(source, layout.presetTables), ...await loadWindlist(library)],
+    order: "raw MIDI capture",
+    curves: curveLayout(layout.presetTables.subarray(300)),
+  } : await loadVoices(source, library);
+  const { voices, order, curves, image } = input;
   const codec = await loadCodec(wasm);
   try {
     if (!template) {
@@ -17,13 +38,12 @@ export async function buildFromRom({ template, rom, windlist, wasm, scaffold, ma
       const firmware = await makeRomOnlyPackage(scaffold, manifest, assets);
       return { ...firmware, name: "VLFM1 ROM-only · ROM + Windlist", order, warnings: [], packedBytes: packed.length };
     }
-    const base = await readFirmware(template);
-    const layout = unpackTemplate(base.image);
     const originals = decodeBank(layout.bank, curves, codec);
     const warnings = checkPresets(voices, originals);
     const packed = packBank(voices, originals, curves, codec, BANK_CAPACITY, progress);
     const firmware = await makePackage(base, layout, packed);
-    return { ...firmware, name: "VLFM1 89351DDE · ROM + Windlist", order, warnings, packedBytes: packed.length };
+    const sourceName = midi ? "MIDI" : "ROM";
+    return { ...firmware, name: `VLFM1 89351DDE · ${sourceName} + Windlist`, order, warnings, packedBytes: packed.length };
   } finally {
     codec.close();
   }

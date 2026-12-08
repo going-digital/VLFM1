@@ -42,21 +42,25 @@ function recordsIn(bytes, start, count) {
 
 export async function loadVoices(rom, library) {
   const { image, order } = await normalizeRom(rom);
+  const voices = [...recordsIn(image, BANK_START, ROM_VOICES), ...await loadWindlist(library)];
+  return { voices, order, curves: curveLayout(image.subarray(0xcd070, 0xcd070 + 69 * 12)), image };
+}
+
+export async function loadWindlist(library) {
   // The released library is in the published preset order. Pin it so the
   // dedicated bank has the same order on the hardware and in the browser.
   if (library.length !== 0xc00 + WINDLIST_VOICES * VOICE_BYTES || await sha256hex(library) !== WINDLIST_SHA) {
     throw new Error("Choose the original 37-voice BEST-OF.LIB from Norton Music.");
   }
-  const voices = [...recordsIn(image, BANK_START, ROM_VOICES), ...recordsIn(library, 0xc00, WINDLIST_VOICES)];
-  return { voices, order, curves: curveLayout(image), image };
+  return recordsIn(library, 0xc00, WINDLIST_VOICES);
 }
 
-function curveLayout(rom) {
+export function curveLayout(descriptors) {
   const curves = [];
-  for (let row = 0xcd070; row < 0xcd070 + 69 * 12; row += 12) {
-    const [lanes, width] = FORMATS[rom[row + 2]];
-    const start = COMMON + 256 * rom[row] + rom[row + 1] + lanes * width;
-    curves.push([start, rom[row + 3], lanes, width]);
+  for (let row = 0; row < descriptors.length; row += 12) {
+    const [lanes, width] = FORMATS[descriptors[row + 2]];
+    const start = COMMON + 256 * descriptors[row] + descriptors[row + 1] + lanes * width;
+    curves.push([start, descriptors[row + 3], lanes, width]);
   }
   return curves;
 }

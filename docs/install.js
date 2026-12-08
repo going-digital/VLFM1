@@ -133,7 +133,7 @@ build.addEventListener("click", async () => {
   resetBuild();
   reading = true;
   refreshControls();
-  romStatus.textContent = "Checking the ROM and Windlist files…";
+  romStatus.textContent = "Checking the preset source and Windlist files…";
   let worker;
   try {
     worker = new Worker(new URL("./rom-worker.js", import.meta.url), { type: "module" });
@@ -152,7 +152,8 @@ build.addEventListener("click", async () => {
     });
     downloadUrl = URL.createObjectURL(new Blob([result.bytes], { type: "application/octet-stream" }));
     download.href = downloadUrl;
-    download.download = `VLFM1-ROM-Windlist-${result.hash.slice(0, 8)}.fwsc`;
+    const source = result.order === "raw MIDI capture" ? "MIDI" : "ROM";
+    download.download = `VLFM1-${source}-Windlist-${result.hash.slice(0, 8)}.fwsc`;
     download.hidden = false;
     if (result.warnings.length) {
       for (const warning of result.warnings) {
@@ -163,7 +164,7 @@ build.addEventListener("click", async () => {
       effectWarnings.hidden = false;
     }
     const profile = base ? "Full-effects" : "ROM-only";
-    romStatus.textContent = `${profile} build ready. Verified 256 ROM presets and 37 Windlist voices (${result.order}).`;
+    romStatus.textContent = `${profile} build ready. Verified 256 presets and 37 Windlist voices (${result.order}).`;
     useFirmware(result);
   } catch (error) {
     romStatus.textContent = "";

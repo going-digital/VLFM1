@@ -13,7 +13,7 @@
     <div class="wrap">
       <a class="wordmark" href="./">VLFM1</a>
       <nav aria-label="On this page">
-        <a href="#build">Build from ROM</a>
+        <a href="#build">Build firmware</a>
         <a href="#emulator">Emulator</a>
         <a href="#install">Install</a>
       </nav>
@@ -22,15 +22,16 @@
 
   <main class="wrap">
     <h1>Play or install VLFM1</h1>
-    <p class="intro">Build VLFM1 from your VL-70m ROM and the Best of the Windlist library, then play or install the same firmware.</p>
+    <p class="intro">Build VLFM1 from a VL-70m ROM or raw MIDI bank capture, add the Best of the Windlist library, then play or install the same firmware.</p>
 
     <section id="build" aria-labelledby="build-heading">
-      <h2 id="build-heading">Build from a VL-70m ROM</h2>
-      <p>Select your ROM dump and <a href="https://www.nortonmusic.com/BEST-OF.LIB">BEST-OF.LIB</a>. The experimental ROM-only profile keeps both ROM banks and adds all 37 Windlist voices. It uses reconstructed startup and room reverb. Onboard demos and the capture-based effects are available with the optional full-effects base below.</p>
+      <h2 id="build-heading">Build from a VL-70m</h2>
+      <p>Select your preset source and <a href="https://www.nortonmusic.com/BEST-OF.LIB">BEST-OF.LIB</a>. A raw MIDI bank capture requires the full-effects base below. The experimental ROM-only profile uses reconstructed startup and room reverb. The full-effects base includes onboard demos and capture-based effects.</p>
       <fieldset class="installer" id="rom-fields" disabled>
-        <legend>ROM and Windlist files</legend>
-        <label for="rom">VL-70m ROM dump (1 MiB)</label>
-        <input id="rom" type="file" accept=".rom,.bin,.eprom">
+        <legend>Preset and Windlist files</legend>
+        <label for="rom">VL-70m ROM dump (1 MiB) or raw MIDI bank capture (.syx)</label>
+        <input id="rom" type="file" accept=".rom,.bin,.eprom,.syx" aria-describedby="capture-help">
+        <p id="capture-help" class="footnote"><a href="https://github.com/going-digital/VLFM1/blob/main/docs/BROWSER.md#build-from-a-midi-bank-capture">How to capture both preset banks</a></p>
         <label for="windlist">Best of the Windlist library</label>
         <input id="windlist" type="file" accept=".lib">
         <div class="player-controls">

@@ -1,6 +1,6 @@
 # VLFM1 in the browser
 
-Open the [VLFM1 browser tools](https://going-digital.github.io/VLFM1/#build) with your VL-70m ROM and `BEST-OF.LIB`. The browser builds a single FM-1 package for emulation, USB MIDI installation, or download.
+Open the [VLFM1 browser tools](https://going-digital.github.io/VLFM1/#build) with a VL-70m ROM or raw MIDI bank capture and `BEST-OF.LIB`. The browser builds a single FM-1 package for emulation, USB MIDI installation, or download.
 
 ## Build from a VL-70m ROM
 
@@ -17,6 +17,22 @@ The experimental 360 MHz ROM-only profile uses reconstructed startup and a light
 Open **Use an existing full-effects package** and select your local `89351DDE` package to use its synth startup, effects and demos with the ROM build. The browser verifies its SHA-256 and uses its 233,756-byte preset slot. Effect settings outside the base package's presets use the firmware's parameter-based fallback and the builder lists the affected presets. You can also play or install the existing package directly by leaving the ROM and library fields empty.
 
 Keep the inputs to reproduce any downloaded converted image in the browser, including when resuming an interrupted update.
+
+## Build from a MIDI bank capture
+
+1. Put the VL-70m in **VOICE** mode. Connect **MIDI IN** and **MIDI OUT** to a bidirectional DIN MIDI bridge that exposes the raw serial bytes at 31,250 baud. Use the Yamaha's MIDI receive channel and Device Number, both set to 1 by default in the capture tool.
+2. Install `pyserial` in your Python environment and run the capture tool from the VLFM1 checkout. Replace the port with your bridge's serial device. The tool recalls each preset, checks the returned program and checksums, and saves the native replies for both banks. It sends no storage commands.
+
+   ```sh
+   python3 -m pip install pyserial
+   python3 tools/capture_vl70m_bank.py /dev/cu.usbserial vl70m-bank.syx
+   ```
+
+3. Select the resulting `.syx` under **Preset and Windlist files**. Select `BEST-OF.LIB` and the local full-effects base package `89351DDE`, then build.
+
+Use a raw serial bridge for capture. The Yamaha sends two bytes with the high bit set inside Andean's Element dump. Standard MIDI parsers can interpret those as status bytes. The capture tool and builder preserve them by reading the Yamaha's declared frame length. The browser verifies all 256 reconstructed presets plus the 37 Windlist voices before offering the resulting package to the emulator or installer. [Yamaha List Book, MIDI bulk requests](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf#page=32)
+
+The VL-70m emulator returned 3,840 bulk frames across both stock banks. The reconstructed 1,550-byte records matched the ROM byte for byte for all 256 presets. Adding Windlist reproduced package `89351DDE` byte for byte. The raw serial capture tool has a simulated-port test. A physical VL-70m capture and replacement-ROM verification remain open.
 
 ## Play the firmware
 
