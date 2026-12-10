@@ -85,7 +85,22 @@ At 360 MHz with effects enabled and the speaker muted, every Internal slot produ
 | CC2 | 64 | 0 | 0 | 6.800 ms |
 | CC11 | 64 | 0 | 0 | 6.711 ms |
 
-All 64 native USB MIDI replies matched the ROM-derived factory dumps. Slot 64 accepted a changed name and returned the imported payload byte for byte. A bad checksum preserved the existing voice. The original Brassyn payload was restored and read back byte for byte. The ROM-only build’s physical timing and acoustic comparison against a VL70-m remain unverified.
+All 64 native USB MIDI replies matched the ROM-derived factory dumps. Slot 64 accepted a changed name and returned the imported payload byte for byte. A bad checksum preserved the existing voice. The original Brassyn payload was restored and read back byte for byte. Acoustic comparison against a VL70-m remains unverified.
+
+### Physical FM-1, GitHub Pages ROM-only build A16B0C6C
+
+The live GitHub Pages package `VLFM1-ROM-Windlist-02e6ed0d.fwsc` was installed and identified as `A16B0C6C` at 360 MHz. With the speaker muted, all 64 Internal slots produced USB audio on both CC2 and CC11. Every trial used a 2.2-second note with varying breath and pitch bend.
+
+| Controller | Slots with verified MIDI and audio | Missed refills | USB holds | USB stalls | Peak measured render time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CC2 | 64 | 0 | 0 | 0 | 6.330 ms |
+| CC11 | 64 | 0 | 0 | 1 | 6.346 ms |
+
+All eight CoreAudio captures reported zero timestamp gaps and zero missing frames. The first CC11 batch, covering slots 1–16, logged one USB endpoint stall outside the per-slot measurement windows. Its hold, missed-packet and overrun counters stayed at zero.
+
+The stall counter increments when a queued USB audio packet remains unread through the stall timeout after the stream has started flowing. The original capture omitted separate counter snapshots at open and close, so the exact phase of that event is undetermined. All 24 instrumented idle captures opened and closed with zero stalls. An exact rerun of CC11 slots 1–16 recorded zero stalls, missed refills and USB holds during capture open, playback and capture close. All 16 slots produced audio, and CoreAudio reported zero timestamp gaps and zero missing frames.
+
+All 64 native dumps matched both the pre-flash backup and the ROM-derived factory bank. Slot 64 accepted a changed name and returned the edited payload byte for byte. A bad checksum preserved the current voice. The original Brassyn payload was restored and read back byte for byte.
 
 ## Additional limitations
 
