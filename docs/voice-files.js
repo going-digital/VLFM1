@@ -1,4 +1,5 @@
 import { readMidiBank, isBulkReply, CAPTURE_BYTES } from "./midi-bank.js";
+import { readInternalDump } from "./internal-sysex.js";
 import { checkPresets, recordsIn, VOICE_BYTES } from "./rom-patches.js";
 
 export const COMMON_BYTES = 0xa3;
@@ -111,6 +112,8 @@ export async function readVoiceFile(file, rom) {
       tables.set(rom.image.subarray(0xccf6a, 0xccf6a + 98), 202);
       records = readMidiBank(bytes, tables);
     } else {
+      const internal = readInternalDump(bytes);
+      if (internal) return { name, records: internal, native: true };
       records = readCustomDump(bytes);
     }
   } else {

@@ -55,9 +55,23 @@ The VL-70m emulator returned 3,840 bulk frames across both stock banks. The raw 
 
 ### Read from an FM-1
 
-Connect the FM-1 in USB device mode with a ROM-only build that supports voice export. Under **Read voices from an FM-1 over USB MIDI**, select the FM-1 input and output, then choose a bank and program. Reading a voice or whole bank uses a dedicated read-only USB SysEx request and leaves the playing preset selected. Empty Custom slots are skipped. Browser-built ROM-only firmware initializes unwritten Internal slots with the 64 Yamaha factory setups reconstructed from the local ROM. **Internal** export flattens the selected slot’s settings and referenced model into a portable voice record. Save a `.vlbank` or `.vlvoice` to preserve the complete contents of a Custom slot, including any FM-1 extensions.
+Connect the FM-1 in USB device mode with a ROM-only build that supports voice export. Under **Transfer voices over USB MIDI**, select the FM-1 input and output, then choose a bank and program. Reading a voice or whole bank leaves the playing preset selected. Empty Custom slots are skipped. Browser-built ROM-only firmware initializes unwritten Internal slots with the 64 Yamaha factory setups reconstructed from the local ROM. **Internal (portable FM-1 voice)** includes the referenced model and supports Windlist-based slots. Save a `.vlbank` or `.vlvoice` to preserve the complete contents of a portable voice, including any FM-1 extensions.
 
 Yamaha ROM slots and VLFM1 factory slots use native Yamaha records. Copying an extended Custom voice into a factory bank prompts before using its native record. The source voice keeps its extensions. ROM exports contain the two Yamaha preset banks. The separate Windlist bank is included in the FM-1 package.
+
+### Back up and restore Yamaha INTERNAL slots
+
+Use the [Voice library](https://going-digital.github.io/VLFM1/#voices) to transfer a slot or all 64 slots between a VL-70m and VLFM1. Connect the VL-70m in **VOICE** mode through a bidirectional USB MIDI interface, or connect the FM-1 directly in USB device mode. On VLFM1, enable **Receive SysEx** in **GLO → MIDI Setup** and select **All** or the matching Yamaha device number.
+
+| To | In the Voice library |
+| --- | --- |
+| Open a `.syx` file | Choose the file under **Add voice files or other ROMs**. A ROM is optional. |
+| Save to a `.syx` file | Select an INTERNAL entry and choose **Save INTERNAL slot (.syx)**. **Save 64-slot INTERNAL bank (.syx)** is available when all 64 slots are present. |
+| Read from an instrument | Under **Transfer voices over USB MIDI**, connect MIDI, select the input and output, choose **Yamaha INTERNAL SysEx**, and enter the instrument’s device number. Set **Program** to a slot and choose **Read voice**, or choose **Read entire bank**. |
+| Receive a Yamaha panel dump | Select the Yamaha’s MIDI input and device number, choose **Receive INTERNAL dump**, then send one slot or **ALL** via **UTIL → DUMPOUT → INTERNL** on the VL-70m. |
+| Write to an instrument | Select the source entry, the destination MIDI ports and device number, and **Yamaha INTERNAL SysEx**. For a single slot, set the destination **Program** and choose **Send selected voice to slot**. **Send all 64 slots** uses the addresses in the dump. Confirm the overwrite. The librarian reads each slot back after writing. Changes already sent can remain saved if you cancel or a transfer fails. |
+
+Native INTERNAL records contain performance settings and references to Preset 1, Preset 2, or a Yamaha Custom model. Use the same preset ROM and load any referenced Custom models on the destination before restoring. Choose **Internal (portable FM-1 voice)** to back up an FM-1 slot that references Windlist. [Yamaha VL70-m List Book, bulk request and Table 11](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf#page=32)
 
 ## Play the firmware
 

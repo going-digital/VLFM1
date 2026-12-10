@@ -63,22 +63,31 @@
         <input id="voice-files" type="file" multiple accept=".rom,.bin,.eprom,.lib,.syx,.vlbank,.vlvoice">
       </div>
       <details>
-        <summary>Read voices from an FM-1 over USB MIDI</summary>
+        <summary>Transfer voices over USB MIDI</summary>
         <div class="installer">
           <button id="voice-midi-connect" type="button">Connect MIDI</button>
-          <label for="voice-midi-in">FM-1 MIDI input</label><select id="voice-midi-in" disabled></select>
-          <label for="voice-midi-out">FM-1 MIDI output</label><select id="voice-midi-out" disabled></select>
+          <label for="voice-midi-in">MIDI input</label><select id="voice-midi-in" disabled></select>
+          <label for="voice-midi-out">MIDI output</label><select id="voice-midi-out" disabled></select>
           <label for="voice-midi-bank">Bank</label>
           <select id="voice-midi-bank">
             <option value="0">Preset 1</option><option value="1">Preset 2</option>
-            <option value="3">Bank 3</option><option value="4">Internal</option><option value="2">Custom</option>
+            <option value="3">Bank 3</option><option value="4">Internal (portable FM-1 voice)</option>
+            <option value="2">Custom</option><option value="native">Yamaha INTERNAL SysEx</option>
           </select>
           <label for="voice-midi-program">Program</label>
           <input id="voice-midi-program" type="number" min="1" max="128" value="1" required>
+          <div id="voice-midi-native" hidden>
+            <label for="voice-midi-device">Yamaha device number</label>
+            <input id="voice-midi-device" type="number" min="1" max="16" value="1" required>
+            <p>For a single transfer, Program selects the slot on the instrument.</p>
+          </div>
           <div class="player-controls">
             <button id="voice-midi-read" type="button" disabled>Read voice</button>
             <button id="voice-midi-bank-read" type="button" disabled>Read entire bank</button>
-            <button id="voice-midi-cancel" type="button" hidden>Cancel read</button>
+            <button id="voice-midi-receive" type="button" hidden>Receive INTERNAL dump</button>
+            <button id="voice-midi-send" type="button" hidden>Send selected voice to slot</button>
+            <button id="voice-midi-bank-send" type="button" hidden>Send all 64 slots</button>
+            <button id="voice-midi-cancel" type="button" hidden>Cancel transfer</button>
           </div>
         </div>
       </details>
@@ -87,6 +96,7 @@
           <legend>Library</legend>
           <label for="voice-source-bank">Bank</label><select id="voice-source-bank"></select>
           <label for="voice-source-slot">Voice</label><select id="voice-source-slot" size="8"></select>
+          <p id="voice-internal-model" hidden></p>
           <div class="player-controls">
             <button id="voice-save" type="button">Save voice file</button>
             <button id="voice-save-syx" type="button">Save Yamaha Custom SysEx</button>

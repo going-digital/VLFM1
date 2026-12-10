@@ -1,7 +1,8 @@
 import { buildEditedVoices } from "./install.js";
 import { readRomBanks, replaceRomBanks, ROM_VOICES, VOICE_BYTES, WINDLIST_VOICES } from "./rom-patches.js";
 import { COMMON_BYTES, presetMaps, readVoiceFile, saveCustomSysex, saveVoiceFile, voiceName } from "./voice-files.js";
-import { readFm1Voice } from "./voice-midi.js";
+import { INTERNAL_SLOTS, saveInternalDump } from "./internal-sysex.js";
+import { readFm1Voice, readInternalSlot, receiveInternalDump, writeInternalSlot } from "./voice-midi.js";
 import { livePorts } from "./vendor/fm1-base/fm1ports.js";
 
 const get = id => document.getElementById(id);
@@ -13,18 +14,24 @@ const midiIn = get("voice-midi-in");
 const midiOut = get("voice-midi-out");
 const midiBank = get("voice-midi-bank");
 const midiProgram = get("voice-midi-program");
+const midiDevice = get("voice-midi-device");
 const modelFrame = get("voice-model-frame");
 
 const targetNames = ["Preset 1", "Preset 2", "Bank 3"];
 const targets = targetNames.map(name => ({ name, voices: [] }));
 const libraries = [...targets];
-let base, access, read, modelPort, modelEditing;
+let base, access, transfer, modelPort, modelEditing;
 let modelRevision = 0;
 let busy = false;
 let targetFoldersChanged = false;
 
 const selectedBank = () => libraries[Number(sourceBank.value)];
-const selectedVoice = () => selectedBank()?.voices[Number(sourceSlot.value)];
+const selection = () => selectedBank()?.voices[Number(sourceSlot.value)];
+const selectedVoice = () => selectedBank()?.native ? undefined : selection();
+const selectedInternal = () => selectedBank()?.native ? selection() : undefined;
+const completeInternalBank = () => Boolean(selectedInternal() && selectedBank().voices.length === INTERNAL_SLOTS);
+const midiNative = () => midiBank.value === "native";
+const slotCount = count => `${count} INTERNAL ${count === 1 ? "slot" : "slots"}`;
 const report = message => { get("voice-status").textContent = message; };
 const error = cause => { get("voice-error").textContent = cause ? cause.message : ""; };
 
@@ -34,37 +41,67 @@ function options(select, list, preferred = select.value) {
   else if (list.length) select.selectedIndex = 0;
 }
 
-function slots(voices) {
-  return voices.map((voice, i) => new Option(`${String(i + 1).padStart(3, "0")}  ${voiceName(voice)}`, i));
+function slots(voices, native = false) {
+  return voices.map((voice, i) => {
+    const slot = native ? voice.slot : i;
+    const name = voiceName(native ? voice.payload : voice);
+    return new Option(`${String(slot + 1).padStart(3, "0")}  ${name}`, i);
+  });
+}
+
+function refreshSlots(preferred) {
+  const bank = selectedBank();
+  options(sourceSlot, slots(bank?.voices ?? [], bank?.native), preferred);
 }
 
 function refresh() {
   const voice = selectedVoice();
+  const internal = selectedInternal();
+  const native = midiNative();
   const destination = targets[Number(targetBank.value)];
-  get("voice-source").disabled = !voice || busy;
-  get("voice-destination").disabled = !destination?.voices.length || busy;
+  get("voice-source").disabled = (!voice && !internal) || busy;
+  get("voice-destination").disabled = !!internal || !destination?.voices.length || busy;
   get("voice-copy").disabled = !voice || !destination?.voices.length;
   get("voice-copy-bank").disabled = !voice || !destination?.voices.length ||
     selectedBank().voices.length > destination.voices.length - Number(targetSlot.value);
   get("voice-parameters").hidden = !voice;
   get("voice-model").hidden = !voice;
-  get("voice-windlist").hidden = selectedBank()?.voices.length !== WINDLIST_VOICES || selectedBank() === targets[2];
+  const model = get("voice-internal-model");
+  model.hidden = !internal;
+  if (internal) {
+    const bank = ["Preset 1", "Preset 2", "Custom"][internal.payload[0x3b]];
+    model.textContent = bank ? `Referenced model · ${bank}, program ${internal.payload[0x3c] + 1}` : "Referenced Yamaha model";
+  }
+  get("voice-save").hidden = !!internal;
+  get("voice-save-syx").textContent = internal ? "Save INTERNAL slot (.syx)" : "Save Yamaha Custom SysEx";
+  get("voice-bank-save").textContent = internal ? "Save 64-slot INTERNAL bank (.syx)" : "Save bank file";
+  get("voice-bank-save").disabled = Boolean(internal && !completeInternalBank());
+  get("voice-windlist").hidden = !!internal || selectedBank()?.voices.length !== WINDLIST_VOICES || selectedBank() === targets[2];
   get("voice-save-rom").disabled = busy || !base;
   get("voice-build").disabled = busy || !base || targets[2].voices.length !== WINDLIST_VOICES;
-  midiIn.disabled = !access || !!read;
-  midiOut.disabled = !access || !!read;
-  midiBank.disabled = !!read;
-  midiProgram.disabled = !!read;
-  const canRead = access && !read && !busy && midiIn.value && midiOut.value;
+  midiIn.disabled = !access || busy;
+  midiOut.disabled = !access || busy;
+  midiBank.disabled = busy;
+  midiProgram.disabled = busy;
+  midiDevice.disabled = busy;
+  const canReceive = access && !transfer && !busy && midiIn.value;
+  const canRead = canReceive && midiOut.value;
+  get("voice-midi-native").hidden = !native;
   get("voice-midi-read").disabled = !canRead;
   get("voice-midi-bank-read").disabled = !canRead;
-  get("voice-midi-cancel").hidden = !read;
-  get("voice-midi-connect").disabled = !navigator.requestMIDIAccess || !!read;
+  get("voice-midi-receive").hidden = !native;
+  get("voice-midi-receive").disabled = !canReceive;
+  get("voice-midi-send").hidden = !native;
+  get("voice-midi-send").disabled = !canRead || !internal;
+  get("voice-midi-bank-send").hidden = !native;
+  get("voice-midi-bank-send").disabled = !canRead || !completeInternalBank();
+  get("voice-midi-cancel").hidden = !transfer;
+  get("voice-midi-connect").disabled = !navigator.requestMIDIAccess || busy;
 }
 
 function refreshSource(preferred) {
   options(sourceBank, libraries.flatMap((bank, i) => bank.voices.length ? [new Option(bank.name, i)] : []), preferred);
-  options(sourceSlot, slots(selectedBank()?.voices || []));
+  refreshSlots();
   selectVoice();
 }
 
@@ -74,8 +111,9 @@ function refreshTarget() {
   refresh();
 }
 
-function addLibrary(name, records) {
-  libraries.push({ name, voices: records.map(voice => voice.slice()) });
+function addLibrary(name, records, native = false) {
+  const voices = records.map(voice => native ? { ...voice, payload: voice.payload.slice() } : voice.slice());
+  libraries.push({ name, voices, native });
   refreshSource(String(libraries.length - 1));
 }
 
@@ -130,19 +168,20 @@ get("voice-files").addEventListener("change", () => {
         imports.push([file.name + " · Preset 1", voices.slice(0, 128)], [file.name + " · Preset 2", voices.slice(128)]);
       } else {
         const bank = await readVoiceFile(file, base);
-        imports.push([bank.name, bank.records]);
+        imports.push([bank.name, bank.records, bank.native]);
       }
     }
-    for (const [name, records] of imports) addLibrary(name, records);
+    for (const [name, records, native] of imports) addLibrary(name, records, native);
     if (!targets[2].voices.length) {
-      const windlist = imports.find(([name, records]) => /^best-of$/i.test(name) && records.length === WINDLIST_VOICES);
+      const windlist = imports.find(([name, records, native]) => !native && /^best-of$/i.test(name) && records.length === WINDLIST_VOICES);
       if (windlist) {
         targets[2].voices = windlist[1].map(voice => voice.slice());
         refreshSource("2");
       }
     }
     refreshTarget();
-    report(`Added ${imports.reduce((total, [, records]) => total + records.length, 0)} voices to the library.`);
+    const count = imports.reduce((total, [, records]) => total + records.length, 0);
+    report(`Added ${count} ${count === 1 ? "voice" : "voices"} to the library.`);
   });
 });
 
@@ -162,7 +201,7 @@ get("capture-library").addEventListener("click", () => task(async () => {
 }));
 
 sourceBank.addEventListener("change", () => {
-  options(sourceSlot, slots(selectedBank().voices), "0");
+  refreshSlots("0");
   selectVoice();
 });
 sourceSlot.addEventListener("change", selectVoice);
@@ -213,12 +252,18 @@ get("voice-save").addEventListener("click", () => task(async () => {
   download((voiceName(voice) || "voice").replace(/[^\w -]/g, "_") + ".vlvoice", saveVoiceFile(voiceName(voice), [voice]));
 }));
 get("voice-save-syx").addEventListener("click", () => task(async () => {
-  const voice = selectedVoice();
-  download((voiceName(voice) || "voice").replace(/[^\w -]/g, "_") + ".syx", saveCustomSysex(voice));
+  const internal = selectedInternal();
+  if (internal) {
+    download(`Yamaha-INTERNAL-${String(internal.slot + 1).padStart(2, "0")}.syx`, saveInternalDump([internal]));
+  } else {
+    const voice = selectedVoice();
+    download((voiceName(voice) || "voice").replace(/[^\w -]/g, "_") + ".syx", saveCustomSysex(voice));
+  }
 }));
 get("voice-bank-save").addEventListener("click", () => task(async () => {
   const bank = selectedBank();
-  download(bank.name.replace(/[^\w -]/g, "_") + ".vlbank", saveVoiceFile(bank.name, bank.voices));
+  if (bank.native) download("Yamaha-INTERNAL-bank.syx", saveInternalDump(bank.voices));
+  else download(bank.name.replace(/[^\w -]/g, "_") + ".vlbank", saveVoiceFile(bank.name, bank.voices));
 }));
 get("voice-save-rom").addEventListener("click", () => task(async () => {
   const image = replaceRomBanks(base, [...targets[0].voices, ...targets[1].voices]);
@@ -231,9 +276,9 @@ get("voice-build").addEventListener("click", () => task(async () => {
 }));
 
 function refreshMidi() {
-  if (!access || read) return;
+  if (!access || transfer) return;
   const ports = (map, label) => [new Option(label, ""), ...livePorts(map).map(port => new Option(port.name, port.id))];
-  for (const [select, map, label] of [[midiIn, access.inputs, "Select FM-1 input"], [midiOut, access.outputs, "Select FM-1 output"]]) {
+  for (const [select, map, label] of [[midiIn, access.inputs, "Select MIDI input"], [midiOut, access.outputs, "Select MIDI output"]]) {
     options(select, ports(map, label));
     if (!select.value && select.options.length === 2) select.selectedIndex = 1;
   }
@@ -252,40 +297,96 @@ midiOut.addEventListener("change", refresh);
 
 const fm1Banks = { 0: ["Preset 1", 128], 1: ["Preset 2", 128], 2: ["Custom", 6], 3: ["Bank 3", 37], 4: ["Internal", 64] };
 midiBank.addEventListener("change", () => {
-  midiProgram.max = fm1Banks[midiBank.value][1];
-  midiProgram.value = 1;
+  midiProgram.max = midiNative() ? INTERNAL_SLOTS : fm1Banks[midiBank.value][1];
+  midiProgram.value = midiNative() ? (selectedInternal()?.slot ?? 0) + 1 : 1;
+  refresh();
 });
-async function captureFm1(entire) {
-  if (read) return;
+
+async function midiTransfer(input, output, action, cancelled = () => "MIDI transfer cancelled.") {
+  if (transfer || busy || !input) return;
+  const controller = new AbortController();
+  transfer = controller;
+  await task(async () => {
+    await Promise.all([input.open(), output?.open()]);
+    controller.signal.throwIfAborted();
+    await action(controller.signal);
+  });
+  if (controller.signal.aborted) { error(null); report(cancelled()); }
+  transfer = null;
+  refreshMidi();
+}
+
+async function captureMidi(entire) {
   const input = access?.inputs.get(midiIn.value);
   const output = access?.outputs.get(midiOut.value);
-  if (!input || !output || (!entire && !midiProgram.reportValidity())) return;
+  const native = midiNative();
+  if (!output || (!entire && !midiProgram.reportValidity()) || (native && !midiDevice.reportValidity())) return;
   const bank = Number(midiBank.value);
-  const [name, count] = fm1Banks[bank];
+  const [name, count] = native ? ["Yamaha INTERNAL", INTERNAL_SLOTS] : fm1Banks[bank];
+  const device = midiDevice.valueAsNumber - 1;
   const first = entire ? 0 : midiProgram.valueAsNumber - 1;
   const limit = entire ? count : first + 1;
-  const controller = new AbortController();
-  read = controller;
-  refresh();
-  await task(async () => {
-    await Promise.all([input.open(), output.open()]);
+  await midiTransfer(input, output, async signal => {
     const records = [];
     for (let program = first; program < limit; program++) {
-      report(`Reading FM-1 ${name}, slot ${program + 1}…`);
-      const voice = await readFm1Voice(input, output, bank, program, controller.signal);
+      report(`Reading ${name}, slot ${program + 1}…`);
+      const voice = native ? await readInternalSlot(input, output, program, device, signal)
+        : await readFm1Voice(input, output, bank, program, signal);
       if (voice) records.push(voice);
     }
     if (!records.length) throw new Error("The selected bank or slot has no voice data.");
-    addLibrary(`FM-1 · ${name}`, records);
-    report(`Read ${records.length} voices from the FM-1.`);
+    addLibrary(native ? name : `FM-1 · ${name}`, records, native);
+    report(native ? `Read ${slotCount(records.length)}.` : `Read ${records.length} voices from the FM-1.`);
   });
-  if (controller.signal.aborted) { error(null); report("FM-1 read cancelled."); }
-  read = null;
-  refreshMidi();
 }
-get("voice-midi-read").addEventListener("click", () => captureFm1(false));
-get("voice-midi-bank-read").addEventListener("click", () => captureFm1(true));
-get("voice-midi-cancel").addEventListener("click", () => read?.abort());
+
+async function receiveInternal() {
+  if (!midiNative() || !midiDevice.reportValidity()) return;
+  const input = access?.inputs.get(midiIn.value);
+  const device = midiDevice.valueAsNumber - 1;
+  await midiTransfer(input, null, async signal => {
+    report("Waiting for Yamaha UTIL → DUMPOUT → INTERNL. Send one slot or ALL.");
+    const records = await receiveInternalDump(input, device, signal,
+      count => report(`Received ${slotCount(count)}…`));
+    addLibrary("Received Yamaha INTERNAL", records, true);
+    report(`Received ${slotCount(records.length)}.`);
+  });
+}
+
+async function sendInternal(entire) {
+  const input = access?.inputs.get(midiIn.value);
+  const output = access?.outputs.get(midiOut.value);
+  const internal = selectedInternal();
+  if (!midiNative() || !internal || !input || !output || !midiDevice.reportValidity() ||
+      (entire ? !completeInternalBank() : !midiProgram.reportValidity())) return;
+  const device = midiDevice.valueAsNumber - 1;
+  const slots = entire ? selectedBank().voices.map(record => ({ record, slot: record.slot }))
+    : [{ record: internal, slot: midiProgram.valueAsNumber - 1 }];
+  const destination = entire ? "all 64 INTERNAL slots" : `INTERNAL slot ${slots[0].slot + 1}`;
+  if (!window.confirm(`Replace ${destination} on ${output.name || output.id} (Yamaha device ${device + 1})?`)) return;
+  let verified = 0;
+  const tally = () => `${verified} of ${slots.length} slots verified.`;
+  await midiTransfer(input, output, async signal => {
+    try {
+      for (const { record, slot } of slots) {
+        report(`Writing INTERNAL slot ${slot + 1} · ${tally()}`);
+        await writeInternalSlot(input, output, record, slot, device, signal);
+        verified++;
+      }
+    } catch (cause) {
+      report(tally());
+      throw cause;
+    }
+    report(`INTERNAL transfer complete. ${tally()}`);
+  }, () => `Transfer cancelled. ${tally()}`);
+}
+
+get("voice-midi-read").addEventListener("click", () => captureMidi(false));
+get("voice-midi-bank-read").addEventListener("click", () => captureMidi(true));
+get("voice-midi-receive").addEventListener("click", receiveInternal);
+get("voice-midi-send").addEventListener("click", () => sendInternal(false));
+get("voice-midi-bank-send").addEventListener("click", () => sendInternal(true));
+get("voice-midi-cancel").addEventListener("click", () => transfer?.abort());
 
 function integerField(label, value, min, max, change) {
   const field = document.createElement("input");
@@ -309,7 +410,7 @@ function labeled(label, field) {
 
 function voiceChanged(voice) {
   if (targets.slice(0, 2).some(bank => bank.voices.includes(voice))) targetFoldersChanged = true;
-  options(sourceSlot, slots(selectedBank().voices));
+  refreshSlots();
   refreshTarget();
 }
 

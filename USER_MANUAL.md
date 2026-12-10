@@ -193,6 +193,8 @@ The import accepts the VL70-m **Custom** format. The Yamaha’s **INTERNL** form
 
 ## Transfer Yamaha Internal voices
 
+The [GitHub Pages voice library](https://going-digital.github.io/VLFM1/#voices) can read or restore one native INTERNAL slot or all 64 over Web MIDI and save or open the same dumps as `.syx` files. See [the browser transfer instructions](docs/BROWSER.md#back-up-and-restore-yamaha-internal-slots).
+
 1. To capture Yamaha’s native dump, use **UTIL → DUMPOUT → INTERNL** on the VL70-m. Select a slot or **ALL** and capture it as a raw `.syx` file in a MIDI librarian. Use the same underlying preset ROM or load the referenced Custom models on VLFM1 first. [Yamaha VL70-m owner’s manual, Dump Out](https://mybreathmymusic.com/wp-content/uploads/2016/05/Yamaha-VL70m-manual-English.pdf#page=103)
 2. Connect the FM-1 in USB device mode. In **GLO → MIDI Setup**, enable **Receive SysEx** and set the Yamaha device number to match the file or choose **All**.
 3. Send the file to the FM-1 over USB MIDI between performances. Allow at least **150 ms between messages** when sending a bank from a computer. Each valid message saves to its addressed slot. An open editor keeps ownership of its slot. Reselect a slot after transferring it to hear the new settings.
