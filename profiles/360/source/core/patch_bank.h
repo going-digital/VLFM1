@@ -7,11 +7,15 @@
 #ifndef FMPM_PATCH_GROUP_COUNT
 #define FMPM_PATCH_GROUP_COUNT 8
 #endif
+#ifndef FMPM_WINDLIST_COUNT
+#define FMPM_WINDLIST_COUNT 0
+#endif
 _Static_assert(FMPM_PATCH_GROUP_COUNT == 4 || FMPM_PATCH_GROUP_COUNT == 8,
                "Factory banks use groups of four or eight voices");
 
 enum {
     FMPM_PATCH_COUNT = 256,
+    FMPM_WINDLIST_BANK = 3,
     FMPM_PATCH_BYTES = 0x60e,
     FMPM_PATCH_GROUP_BYTES = FMPM_PATCH_GROUP_COUNT * FMPM_PATCH_BYTES
 };

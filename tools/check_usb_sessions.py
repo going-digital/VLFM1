@@ -31,6 +31,7 @@ static int ble_midi_in(uint32_t *packet, uint32_t *from) { (void)packet; (void)f
 static struct fmpm_custom_bulk_reader fmpm_custom_reader;
 static struct fmpm_custom_voice fmpm_custom_pending[FMPM_CUSTOM_SLOTS];
 static volatile uint8_t fmpm_custom_ready;
+static bool fmpm_editor_owns_slot(unsigned slot) { (void)slot; return false; }
 static void midi_counted(int port, int direction, uint32_t packet)
 {
     (void)port; (void)direction; (void)packet;
@@ -288,6 +289,23 @@ static void check_voice_edit_order(void)
     uart_midi_take(UM_RING + 1);
     um_byte(0xf7);
     assert(!plat_midi_in(&packet, &port));
+
+    /* USB and TRS both apply the configured Yamaha device before queuing edits. */
+    struct fmpm_controller_setup setup = {.receive_sysex = 1, .device = 2};
+    fmpm_publish_sysex_setup(&setup);
+    endpoint_midi(0x1043f004);
+    endpoint_midi(0x00005704);
+    endpoint_midi(0xf7021007);
+    assert(!plat_midi_in(&packet, &port));
+    endpoint_midi(0x1243f004);
+    endpoint_midi(0x00005704);
+    endpoint_midi(0xf7021007);
+    assert(plat_midi_in(&packet, &port) && port == PORT_USB && packet == 0x0210f902);
+    const uint8_t reset[] = {0xf0, 0x43, 0x12, 0x4c, 0, 0, 0x7e, 0, 0xf7};
+    for (unsigned i = 0; i < sizeof reset; ++i)
+        um_byte(reset[i]);
+    assert(plat_midi_in(&packet, &port) && port == PORT_TRS && packet == 0x007ef902);
+    fmpm_publish_sysex_setup(&fmpm_controller_defaults);
     usb_detach();
 }
 
@@ -318,6 +336,16 @@ static void check_custom_usb_session(void)
     usb_start();
     t_setup(0, 9, 1, 0, 0);
     assert(usb.config && t_acked());
+    struct fmpm_controller_setup setup = {.receive_sysex = 0, .device = FMPM_MIDI_ALL};
+    fmpm_publish_sysex_setup(&setup);
+    bulk_usb(0x30, common);
+    assert(fmpm_custom_pending[5].received == 0);
+    setup.receive_sysex = 1;
+    setup.device = 2;
+    fmpm_publish_sysex_setup(&setup);
+    bulk_usb(0x30, common);
+    assert(fmpm_custom_pending[5].received == 0);
+    fmpm_publish_sysex_setup(&fmpm_controller_defaults);
     bulk_usb(0x30, common);
     assert(fmpm_custom_pending[5].received == 1 && fmpm_custom_ready == 0);
     t_setup(0, 9, 0, 0, 0);
@@ -373,14 +401,22 @@ def main():
         mock.write_text(mock_source.replace(
             sysex_hook, sysex_hook + "(app_sysex_byte(b)), "))
         app = (project / "fm1/app.c").read_text()
-        edit_packet = app[app.index("enum { FMPM_VOICE_EDIT_STATUS"):app.index("static void fmpm_read_midi")]
+        edit_packet = app[app.index("enum { FMPM_VOICE_EDIT_STATUS"):app.index('#include "controller_sysex.inc"')]
         custom_input = app[app.index("void app_custom_usb_reset"):app.index("static bool fmpm_valid_custom")]
-        source.write_text(SUPPORT + receive + lost + edit_packet + custom_input + CHECKS)
+        decoder = (project / "fm1/controller_sysex.inc").read_text().split("static void fmpm_system_edit")[0]
+        config = (project / "fm1/controller.inc").read_text().split("static void fmpm_configure_breath")[0]
+        custom_input = custom_input.replace('#include "controller.inc"', config)
+        custom_input = custom_input.replace(
+            "static void fmpm_internal_enqueue(const struct fmpm_custom_block *block);",
+            "static void fmpm_internal_enqueue(const struct fmpm_custom_block *block) { (void)block; }")
+        settings = '#include "controller.h"\n' + app[app.index("static volatile uint8_t fmpm_sysex_device"):
+                                                             app.index("struct fmpm_wind_value")]
+        source.write_text(SUPPORT + receive + lost + settings + custom_input + edit_packet + decoder + CHECKS)
         firmware = project / "firmware"
         subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-O1", "-I", bsp / "chip",
                         "-I", bsp / "tests", "-I", bsp / "tests/stub", "-I", platform / "device",
-                        "-I", firmware, source, *(firmware / name for name in
-                                                  ("performance.c", "preset.c", "patch_bank.c", "custom_voice.c")),
+                        "-I", firmware, "-I", project / "fm1", source, *(firmware / name for name in
+                                                  ("performance.c", "internal_voice.c", "preset.c", "patch_bank.c", "custom_voice.c")),
                         "-o", runner], check=True)
         subprocess.run([runner], check=True)
 

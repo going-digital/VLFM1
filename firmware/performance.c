@@ -19,25 +19,61 @@ static const uint8_t initial_sources[128] = {
     [71] = 64, [72] = 64, [73] = 64, [74] = 64, [91] = 40, [98] = 64,
 };
 
-static int load_patch(struct fmpm_performance *state, unsigned bank, unsigned program,
-                      uint8_t scratch[FMPM_PATCH_GROUP_BYTES])
+const struct fmpm_internal_voice *fmpm_performance_internal(const struct fmpm_performance *state, unsigned slot,
+                                                            struct fmpm_internal_voice *factory)
 {
-    if (bank == FMPM_CUSTOM_BANK) {
-        const uint8_t *record = state->custom_voices && program < FMPM_CUSTOM_SLOTS
-            ? state->custom_voices[program] : NULL;
-        return record ? fmpm_preset_load(&state->preset, state->tables, record) : -1;
+    if (!state->internal_groups || slot >= FMPM_INTERNAL_SLOTS)
+        return NULL;
+    const struct fmpm_internal_voice *group = state->internal_groups[slot / FMPM_INTERNAL_GROUP_SIZE];
+    if (group) {
+        const struct fmpm_internal_voice *voice = &group[slot % FMPM_INTERNAL_GROUP_SIZE];
+        if ((voice->version == FMPM_INTERNAL_VERSION || voice->version == FMPM_INTERNAL_NATIVE_VERSION) &&
+            fmpm_internal_reference(voice->bank, voice->program))
+            return voice;
     }
-    const uint8_t *record = state->patch_cache
+    if (!state->internal_factory)
+        return NULL;
+    fmpm_internal_factory_read(state->internal_factory, slot, factory->common);
+    factory->bank = factory->common[FMPM_INTERNAL_NATIVE_REF];
+    factory->program = factory->common[FMPM_INTERNAL_NATIVE_REF + 1];
+    factory->version = FMPM_INTERNAL_NATIVE_VERSION;
+    return factory;
+}
+
+const uint8_t *fmpm_performance_voice_record(struct fmpm_performance *state, unsigned bank, unsigned program,
+                                             uint8_t scratch[FMPM_PATCH_GROUP_BYTES])
+{
+    if (bank == FMPM_CUSTOM_BANK)
+        return state->custom_voices && program < FMPM_CUSTOM_SLOTS ? state->custom_voices[program] : NULL;
+    return state->patch_cache
         ? fmpm_patch_read_cached(state->bank_data, state->bank_size, bank, program, state->patch_cache)
         : fmpm_patch_read(state->bank_data, state->bank_size, bank, program, scratch);
-    return record ? fmpm_preset_load(&state->preset, state->tables, record) : -1;
 }
 
 struct fmpm_event fmpm_performance_select(struct fmpm_performance *state,
                                          unsigned bank, unsigned program,
                                          uint8_t scratch[FMPM_PATCH_GROUP_BYTES])
 {
-    if (load_patch(state, bank, program, scratch) != 0)
+    struct fmpm_internal_voice overlay;
+    const struct fmpm_internal_voice *internal = NULL;
+    unsigned source_bank = bank, source_program = program;
+    if (bank == FMPM_INTERNAL_BANK) {
+        if (!state->internal_groups || program >= FMPM_INTERNAL_SLOTS)
+            return (struct fmpm_event){.type = FMPM_INVALID_PATCH};
+        internal = fmpm_performance_internal(state, program, &overlay);
+        source_bank = internal ? internal->bank : 1;
+        source_program = internal ? internal->program : program;
+    }
+    const uint8_t *record = fmpm_performance_voice_record(state, source_bank, source_program, scratch);
+    if (!record)
+        return (struct fmpm_event){.type = FMPM_INVALID_PATCH};
+    if (internal && internal->version == FMPM_INTERNAL_NATIVE_VERSION) {
+        fmpm_internal_materialize(&overlay, internal, record, state->tables);
+        internal = &overlay;
+    }
+    if (fmpm_preset_load_parts(&state->preset, state->tables, internal ? internal->common : record,
+                                          record + FMPM_PATCH_COMMON_BYTES,
+                                          internal ? internal->controls : NULL) != 0)
         return (struct fmpm_event){.type = FMPM_INVALID_PATCH};
 
     /* The ROM's patch load at 022760 clears the note allocator via 01F66E. */
@@ -50,11 +86,13 @@ struct fmpm_event fmpm_performance_select(struct fmpm_performance *state,
     /* Factory recall resets key scaling and retains the controller pairs. */
     memcpy(state->preset.extra + MISC_SCALE_START, state->tables->extra_defaults + MISC_SCALE_START,
            MISC_SCALE_END - MISC_SCALE_START + 1);
-    if (bank == FMPM_CUSTOM_BANK && (state->custom_edit_mask & (1u << program))) {
+    if (internal) {
+        fmpm_voice_overrides_apply(&state->preset, &internal->overrides);
+        state->overrides_active = true;
+    } else if (source_bank == FMPM_CUSTOM_BANK && (state->custom_edit_mask & (1u << source_program))) {
         struct fmpm_voice_overrides edit;
-        const uint8_t *record = state->custom_voices[program];
         memcpy(&edit, record + FMPM_PATCH_BYTES, FMPM_LEGACY_OVERRIDE_BYTES);
-        edit.model_options = state->custom_model_options_mask & (1u << program)
+        edit.model_options = state->custom_model_options_mask & (1u << source_program)
             ? record[FMPM_CUSTOM_LEGACY_EDIT_BYTES] : 0;
         fmpm_voice_overrides_apply(&state->preset, &edit);
         state->overrides_active = true;
@@ -70,7 +108,8 @@ struct fmpm_event fmpm_performance_select(struct fmpm_performance *state,
     state->bank = (uint8_t)bank;
     state->program = (uint8_t)program;
     state->preset.part[1] = 33;
-    state->preset.part[2] = state->preset.extra[27] = state->bank;
+    state->preset.part[2] = (uint8_t)fmpm_midi_bank_lsb(bank);
+    state->preset.extra[27] = state->bank;
     state->preset.part[3] = state->preset.extra[28] = state->program;
     return (struct fmpm_event){.type = FMPM_PATCH};
 }
@@ -89,7 +128,8 @@ int fmpm_performance_init(struct fmpm_performance *state,
     state->rpn[0] = state->rpn[1] = 127;
     memcpy(state->sources, initial_sources, sizeof(state->sources));
     fmpm_preset_init(&state->preset, tables);
-    return load_patch(state, 0, 0, scratch);
+    const uint8_t *record = fmpm_performance_voice_record(state, 0, 0, scratch);
+    return record ? fmpm_preset_load(&state->preset, tables, record) : -1;
 }
 
 void fmpm_performance_cache_patches(struct fmpm_performance *state, struct fmpm_patch_cache *cache)
@@ -163,10 +203,15 @@ uint8_t fmpm_part_velocity(const struct fmpm_preset *preset, uint8_t velocity)
     return (uint8_t)fmpm_clamp(scaled + offset, 1, 127);
 }
 
+uint8_t fmpm_scaled_breath(uint8_t level, uint8_t depth, uint8_t offset)
+{
+    /* H8 005daa: depth 64 is unity, offset 64 is neutral. */
+    return (uint8_t)fmpm_clamp((int)level * depth / 64 + 2 * ((int)offset - 64), 0, 127);
+}
+
 uint8_t fmpm_velocity_breath(uint8_t velocity)
 {
-    /* H8 005DAA uses the Yamaha default global depth 48 and offset 80. */
-    return (uint8_t)fmpm_clamp((int)velocity * 48 / 64 + 32, 0, 127);
+    return fmpm_scaled_breath(velocity, 48, 80);
 }
 
 bool fmpm_expression_is_breath(const struct fmpm_preset *preset)
@@ -188,7 +233,7 @@ static struct fmpm_event select_held_note(struct fmpm_performance *state, uint8_
     /* 01fcda disables Fingered portamento on the first note of a phrase. */
     bool portamento = state->preset.part[0x60] != 0 && (!new_phrase || state->preset.header[0x0d] != 1);
     state->sources[97] = fmpm_part_velocity(&state->preset, state->velocity);
-    if (velocity_breath)
+    if (velocity_breath && state->breath_mode == FMPM_BREATH_WIND)
         state->sources[2] = fmpm_velocity_breath(state->sources[97]);
     return (struct fmpm_event){
         .type = FMPM_NOTE, .midi_key = active,
@@ -212,6 +257,12 @@ static struct fmpm_event note(struct fmpm_performance *state, uint8_t key, uint8
             return (struct fmpm_event){0};
         state->velocity = velocity;
         state->active_note = key;
+        if (state->breath_mode != FMPM_BREATH_WIND) {
+            state->sources[2] = fmpm_scaled_breath(fmpm_part_velocity(&state->preset, velocity),
+                                                   state->breath_velocity_depth, state->breath_velocity_offset);
+            if (state->breath_mode == FMPM_BREATH_TOUCH)
+                ++state->touch_generation;
+        }
         return select_held_note(state, previous, new_phrase, velocity_breath);
     }
     if (!key_held(state->held, key))
@@ -326,8 +377,8 @@ static enum element_edit_kind element_edit_kind(uint8_t address)
 
 bool fmpm_voice_edit_message(const uint8_t *frame, size_t size, struct fmpm_voice_edit *edit)
 {
-    static const uint8_t header[] = {0xf0, 0x43, 0x10, 0x57};
-    if ((size != 9 && size != 10) || memcmp(frame, header, sizeof(header)) != 0 ||
+    if ((size != 9 && size != 10) || frame[0] != 0xf0 || frame[1] != 0x43 ||
+        (frame[2] & 0xf0) != 0x10 || frame[3] != 0x57 ||
         frame[5] != 0 || frame[size - 1] != 0xf7 || frame[7] > 127)
         return false;
     uint8_t group, address = frame[6], value = frame[7];
@@ -497,8 +548,11 @@ struct fmpm_event fmpm_performance_control_change(struct fmpm_performance *state
         return (struct fmpm_event){0};
     }
     if (index == 121 && value == 0) {
+        uint8_t breath = state->sources[2];
         for (size_t i = 0; i < sizeof(reset_sources); ++i)
             state->sources[reset_sources[i]] = initial_sources[reset_sources[i]];
+        if (state->breath_mode != FMPM_BREATH_WIND)
+            state->sources[2] = breath;
         state->preset.part[0x60] = 0;
         state->rpn[0] = state->rpn[1] = 127;
         state->rpn_seen = 0;
@@ -582,7 +636,7 @@ static struct fmpm_event program_change(struct fmpm_performance *state, uint8_t 
 {
     unsigned msb = state->sources[0], lsb = state->sources[32];
     if (msb == 33 || (msb == 0 && lsb != FMPM_CUSTOM_BANK))
-        return fmpm_performance_select(state, lsb, program, scratch);
+        return fmpm_performance_select(state, fmpm_midi_bank_lsb(lsb), program, scratch);
     if ((msb == 81 || msb == 97) && lsb >= 112 && lsb < 120) {
         unsigned variation = lsb - 112;
         for (unsigned i = 0; i < state->xg_voice_count; ++i) {

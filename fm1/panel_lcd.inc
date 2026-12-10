@@ -25,13 +25,34 @@ static void fmpm_draw_wind_settings(int top)
     char value[5];
     cv_rect(8, 48 + 17 * fmpm_ui.wind_field - top, 224, 17, FMPM_LCD_UNLIT);
     fmpm_number(value, fmpm_ui.channel + 1);
-    fmpm_lcd_setting(48 - top, "MIDI channel", value);
+    fmpm_lcd_setting(48 - top, "MIDI channel", fmpm_ui.channel == FMPM_MIDI_ALL ? "All" :
+                     fmpm_ui.channel == FMPM_MIDI_OFF ? "Off" : value);
     fmpm_lcd_setting(65 - top, "Breath input", breath_inputs[fmpm_ui.breath_input]);
     int curve = fmpm_ui.breath_curve;
     value[0] = curve < 0 ? '-' : '+';
     fmpm_number(value + 1, (unsigned)(curve < 0 ? -curve : curve));
     fmpm_lcd_setting(82 - top, "Breath curve", value);
     fmpm_lcd_setting(99 - top, "WX lip", fmpm_ui.wx_expand ? "Expand" : "Normal");
+}
+
+static void fmpm_draw_controller_settings(int top)
+{
+    const struct fmpm_controller_field *fields = fmpm_controller_fields[fmpm_ui.page - FMPM_BREATH_SETUP];
+    unsigned count = fmpm_ui.page == FMPM_MIDI_THRU ? 2 : 4;
+    cv_rect(8, 48 + 17 * fmpm_ui.wind_field - top, 224, 17, FMPM_LCD_UNLIT);
+    for (unsigned row = 0; row < count; ++row) {
+        const struct fmpm_controller_field *field = &fields[row];
+        unsigned setting = *fmpm_controller_value(field);
+        char number[5];
+        const char *value = number;
+        if (field->choices)
+            value = field->choices[setting];
+        else if (field->maximum == FMPM_MIDI_ALL && setting == FMPM_MIDI_ALL)
+            value = fmpm_ui.page == FMPM_MIDI_THRU ? "Thru" : "All";
+        else
+            fmpm_number(number, setting + (field->maximum == FMPM_MIDI_ALL));
+        fmpm_lcd_setting(48 + 17 * row - top, field->label, value);
+    }
 }
 
 static void fmpm_lcd_device_name(const char *name, int top)
@@ -265,15 +286,17 @@ static void fmpm_draw_fx_profile(int top)
 
 static void fmpm_draw_voice_editor(int top, unsigned rows)
 {
-    char slot[] = "C1";
-    slot[1] += fmpm_editor.slot;
+    bool internal = fmpm_editor.dest_bank == FMPM_INTERNAL_BANK;
+    char slot[5];
+    slot[0] = internal ? 'I' : 'C';
+    fmpm_number(slot + 1, fmpm_editor.slot + 1);
     fmpm_lcd_right(13 - top, &FONT_M, slot);
     if (fmpm_editor.phase == VOICE_EDITOR_DESTINATION) {
         fmpm_draw_lcd_name(fmpm_editor.name, top, rows);
         const char *status = fmpm_editor.import_busy ? "Slot busy with USB import" :
             fmpm_editor.save_result == FMPM_SAVE_FAILED ? "Voice unavailable" :
             fmpm_editor.replace_confirmed ? "Confirm replacement" :
-            fmpm_custom_slots[fmpm_editor.slot] ? "Occupied slot" : "Empty slot";
+            internal ? "Internal slot" : fmpm_custom_slots[fmpm_editor.slot] ? "Occupied slot" : "Empty slot";
         cv_text(13, 98 - top, &FONT_B, status, FMPM_LCD_INK);
     } else if (fmpm_editor.phase == VOICE_EDITOR_MENU) {
         fmpm_lcd_device_name(fmpm_editor_groups[fmpm_editor.group], top);
@@ -368,6 +391,8 @@ static const char *fmpm_usb_status(void)
 static void fmpm_draw_patch_strip(const struct fmpm_panel_view *view, int top, unsigned rows)
 {
     static const char *const titles[] = {
+        [FMPM_BREATH_SETUP] = "BREATH", [FMPM_TOUCH_SETUP] = "TOUCH EG",
+        [FMPM_MIDI_SETUP] = "MIDI SETUP", [FMPM_MIDI_THRU] = "MIDI THRU",
         [FMPM_WIND] = "WIND", [FMPM_PAIR] = "BLUETOOTH MIDI", [FMPM_VOICE_EDITOR] = "VOICE EDIT",
         [FMPM_GLOBAL] = "GLOBAL", [FMPM_USB] = "USB", [FMPM_DIAGNOSTICS] = "DIAGNOSTICS",
 #if FMPM_DEMO_PLAYBACK
@@ -399,6 +424,12 @@ static void fmpm_draw_patch_strip(const struct fmpm_panel_view *view, int top, u
             switch (fmpm_ui.page) {
             case FMPM_WIND:
                 fmpm_draw_wind_settings(top);
+                break;
+            case FMPM_BREATH_SETUP:
+            case FMPM_TOUCH_SETUP:
+            case FMPM_MIDI_SETUP:
+            case FMPM_MIDI_THRU:
+                fmpm_draw_controller_settings(top);
                 break;
             case FMPM_GLOBAL:
                 fmpm_lcd_device_name(fmpm_global_pages[fmpm_ui.global_item].name, top);
@@ -528,7 +559,11 @@ static void fmpm_draw_status_strip(const struct fmpm_panel_view *view, bool acti
         fmpm_draw_lcd_meter(view->breath, top);
     if (top + (int)rows > 48) {
         switch (fmpm_ui.page) {
-        case FMPM_WIND: {
+        case FMPM_WIND:
+        case FMPM_BREATH_SETUP:
+        case FMPM_TOUCH_SETUP:
+        case FMPM_MIDI_SETUP:
+        case FMPM_MIDI_THRU: {
             static const char *const save_status[] = {"SAVE Store setup", "Setup saved", "Save failed"};
             cv_rect(13, 49 - top, 214, 1, FMPM_LCD_RULE);
             cv_text(13, 56 - top, &FONT_S, "SELECT Field", FMPM_LCD_INK);
@@ -563,10 +598,14 @@ static void fmpm_draw_status_strip(const struct fmpm_panel_view *view, bool acti
         case FMPM_VOICE_EDITOR:
             cv_rect(13, 49 - top, 214, 1, FMPM_LCD_RULE);
             if (fmpm_editor.phase == VOICE_EDITOR_DESTINATION) {
-                if (fmpm_editor.copy)
-                    cv_text(13, 56 - top, &FONT_S, "PRESET Slot", FMPM_LCD_INK);
-                fmpm_lcd_right(56 - top, &FONT_S, fmpm_editor.copy ? "SEL / SAVE Copy" : "SEL Retry");
-                cv_text(13, 78 - top, &FONT_S, "HOME Cancel", FMPM_LCD_INK);
+                if (fmpm_editor.copy) {
+                    cv_text(13, 56 - top, &FONT_S, "SELECT Bank", FMPM_LCD_INK);
+                    cv_text(13, 78 - top, &FONT_S, "PRESET Slot", FMPM_LCD_INK);
+                    fmpm_lcd_right(56 - top, &FONT_S, "SEL / SAVE Copy");
+                } else {
+                    fmpm_lcd_right(56 - top, &FONT_S, "SEL Retry");
+                }
+                fmpm_lcd_right(78 - top, &FONT_S, "HOME Cancel");
             } else if (fmpm_editor.phase == VOICE_EDITOR_MENU || fmpm_editor.phase == VOICE_EDITOR_EXIT) {
                 bool exit = fmpm_editor.phase == VOICE_EDITOR_EXIT;
                 cv_text(13, 56 - top, &FONT_S, exit ? "SELECT Choice" : "SELECT Group", FMPM_LCD_INK);

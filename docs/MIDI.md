@@ -1,6 +1,44 @@
 # Yamaha SysEx controller edits
 
-Send Native Format messages over TRS or computer-facing USB MIDI using Yamaha device number 1. The firmware applies edits in MIDI order. Program Change and panel recall use the Yamaha's VOICE-mode behavior for Common Part settings, including recalls through VL-XG bank aliases. A recall also restores the selected voice's Element settings. See [Custom bank import](../USER_MANUAL.md#import-yamaha-custom-voices) for USB bulk dumps. [Yamaha VL70-m List Book, Native Format](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf#page=31)
+Send Native Format messages over TRS or computer-facing USB MIDI. In **GLO → MIDI Setup**, enable **Receive SysEx** and choose **All** or the sender’s Yamaha device number. The examples use device 1, encoded as `10`. For devices 2–16, use `11`–`1F`. The firmware applies edits in MIDI order. Program Change and panel recall use the Yamaha's VOICE-mode behavior for Common Part settings, including recalls through VL-XG bank aliases. A recall also restores the selected voice's Element settings. See [Custom bank import](../USER_MANUAL.md#import-yamaha-custom-voices) and [Internal bulk dumps](#internal-bulk-dumps) for USB transfers. [Yamaha VL70-m List Book, Native Format](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf#page=31)
+
+## Voice banks
+
+Send CC0 with decimal 33 and CC32 with 0 or 1 for the two factory banks, 2 for Custom, 3 for Internal, or 4 for Windlist. Internal programs are 0–63. Windlist programs are 0–36 on builds with **BANK 3**. Earlier VLFM1 sequences that used CC32 value 3 for Windlist need value 4. [Yamaha native bank layout](https://mybreathmymusic.com/wp-content/uploads/2016/05/Yamaha-VL70m-listbook.pdf#page=11)
+
+## Internal bulk dumps
+
+Send or request individual Yamaha native Internal blocks over USB MIDI. A complete Yamaha **INTERNL → ALL** dump is a sequence of these blocks. Leave 150 ms between incoming blocks to allow persistent storage to commit each slot. The receive setting and Yamaha device number in **GLO → MIDI Setup** also apply to bulk messages.
+
+| Operation | Yamaha hexadecimal frame |
+| --- | --- |
+| Request | `F0 43 2n 57 40 00 ss F7` |
+| Import or reply | `F0 43 0n 57 01 23 40 00 ss <163 bytes> cc F7` |
+
+Here `n` is the Yamaha device number minus one and `ss` is the zero-based slot `00`–`3F`. Use `F0 43 20 57 40 00 00 F7` to request slot 1 on device 1. The checksum makes the sum from the byte-count fields through the checksum zero modulo 128. A reply leaves the current voice selection unchanged. [Yamaha VL70-m List Book, bulk request and Table 11](https://mybreathmymusic.com/wp-content/uploads/2016/05/Yamaha-VL70m-listbook.pdf#page=32)
+
+Native dumps reference Preset 1, Preset 2, or one of the six Yamaha Custom models. Import a required Custom model before its Internal setup. Windlist references require the portable browser format. Native export contains the Yamaha fields of a panel-edited slot. VLFM1-specific settings outside Table 11 stay in local storage or a portable browser export. Imported native payloads can be read back byte for byte. During playback, the renderer takes effect fields absent from a native dump from its referenced model.
+
+## Global controller setup
+
+Send `F0 43 1n 57 00 00 aa vv F7` with the Yamaha device number minus one in `n`. Changes apply immediately. To retain them after restart, use **SAVE** from one of the controller pages.
+
+| Hex address | Setting | Value |
+| --- | --- | --- |
+| `0A` | Receive channel | `00`–`0F` for channels 1–16, `10` for All. Choose Off from the panel. |
+| `0B` | Breath input | `00` for CC2, `01` for CC11 |
+| `0C` | Breath curve | `30`–`50` for −16 to +16, `40` for zero |
+| `0D`, `0E` | WX lip lock, Breath lock | `00` off, `01` on |
+| `0F` | WX lip | `00` Normal, `01` Expand |
+| `10` | Breath mode | `00` BC/WX, `01` Velocity, `02` Touch EG |
+| `11`–`13` | Velocity depth, velocity offset, Touch EG time | `00`–`7F` |
+| `14`–`17` | AT low depth, low offset, high depth, high offset | `00`–`7F` |
+
+XG System On (`F0 43 1n 4C 00 00 7E 00 F7`) and VOICE Mode On (`F0 43 1n 57 00 00 7E 01 F7`) apply the Yamaha controller reset rules. They restore BC/WX, CC2 and curve zero if Breath lock is off, and restore Normal if WX lip lock is off. The native VL-XG mode message (`F0 43 1n 57 00 00 7E 00 F7`) uses the same controller reset and MIDI Thru behavior as XG System On. The currently loaded voice and the VLFM1 receive-channel selection remain in place. The FM-1 maps both Yamaha channel lists into one setting. [Yamaha VL70-m List Book, System Parameters](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf#page=33)
+
+Run [the controller check](../fm1/controller-check.txt) with the staged panel simulator to exercise the GLO controls, Velocity and Touch EG, SysEx filtering, MIDI Thru, and saving across reboot.
+
+## Per-voice edits
 
 For Common Part edits, use `F0 43 10 57 08 00 aa vv F7`.
 

@@ -20,7 +20,8 @@ cache_ram_ways = 0
 input_hz = 2000
 o3 = ["core/dsp.c"]
 o2_cflags = ["-DFMPM_FM1", "-DFMPM_REVERB_PACKED", "-DFMPM_SHARED_EFFECT_HISTORY", "-DFMPM_EXPERIMENTAL_DSP", "-DFMPM_PRESSURE_TABLE", "-DFMPM_PHASER_FLOAT", "-DFMPM_SYMPHONIC_COMPACT_ONLY", "-DFMPM_COMPENSATED_DSP", "-DFMPM_RENDER_PIPELINE", "-DFMPM_TONE_OPTIMISATIONS=1", "-DFMPM_NOISE_WORKER=1", "-DFMPM_Q31_NOISE=1"]
-app_end = 0xB1000
+# The next data slot begins at 0xC0000 (APP_STORE_MAP).
+app_end = 0xB2000
 bt_audio = true
 bt_audio_sim = true
 main_stack = 5632

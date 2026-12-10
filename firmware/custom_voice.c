@@ -1,29 +1,37 @@
-#include "custom_voice.h"
+#include "internal_voice.h"
 
 #include "memory.h"
 
 enum { COMMON_BYTES = FMPM_PATCH_BYTES - FMPM_ELEMENT_BYTES, HEADER_BYTES = 8 };
 
-static bool custom_header(const struct fmpm_custom_bulk_reader *reader)
+static bool bulk_header(const struct fmpm_custom_bulk_reader *reader)
 {
     const uint8_t *body = reader->body;
     return reader->used >= 6 && body[0] == 0x43 && body[1] < 16 && body[2] == 0x57 &&
-           (body[5] == 0x30 || body[5] == 0x31);
+           (body[5] == 0x30 || body[5] == 0x31 || body[5] == FMPM_INTERNAL_NATIVE_ADDRESS);
 }
 
 static int decode_block(const struct fmpm_custom_bulk_reader *reader, struct fmpm_custom_block *block)
 {
-    if (!custom_header(reader))
-        return 0;
     const uint8_t *body = reader->body;
+    if (reader->used == 6 && body[0] == 0x43 && (body[1] & 0xf0) == 0x20 && body[2] == 0x57 &&
+        body[3] == FMPM_INTERNAL_NATIVE_ADDRESS && body[4] == 0 && body[5] < FMPM_INTERNAL_SLOTS) {
+        *block = (struct fmpm_custom_block){
+            .device = body[1] & 15, .slot = body[5], .internal = true, .request = true,
+        };
+        return 1;
+    }
+    if (!bulk_header(reader))
+        return 0;
+    bool internal = body[5] == FMPM_INTERNAL_NATIVE_ADDRESS;
     bool element = body[5] == 0x31;
     unsigned size = element ? FMPM_ELEMENT_BYTES : COMMON_BYTES;
     if ((reader->sum & 127u) != 0 || reader->used != HEADER_BYTES + size + 1 ||
         128u * body[3] + body[4] != size ||
-        body[6] != 0 || body[7] >= FMPM_CUSTOM_SLOTS)
+        body[6] != 0 || body[7] >= (internal ? FMPM_INTERNAL_SLOTS : FMPM_CUSTOM_SLOTS))
         return -1;
     *block = (struct fmpm_custom_block){
-        .payload = body + HEADER_BYTES, .device = body[1], .slot = body[7], .element = element,
+        .payload = body + HEADER_BYTES, .device = body[1], .slot = body[7], .element = element, .internal = internal,
     };
     return 1;
 }
@@ -34,7 +42,7 @@ int fmpm_custom_bulk_feed(struct fmpm_custom_bulk_reader *reader, uint8_t byte,
     if (byte >= 0xf8)
         return 0;
     if (byte == 0xf0) {
-        bool interrupted = reader->receiving && custom_header(reader);
+        bool interrupted = reader->receiving && bulk_header(reader);
         reader->used = 0;
         reader->sum = 0;
         reader->receiving = true;
@@ -48,7 +56,7 @@ int fmpm_custom_bulk_feed(struct fmpm_custom_bulk_reader *reader, uint8_t byte,
     }
     if (byte >= 0x80 || reader->used == sizeof(reader->body)) {
         reader->receiving = false;
-        return custom_header(reader) ? -1 : 0;
+        return bulk_header(reader) ? -1 : 0;
     }
     if (reader->used >= 3)
         reader->sum += byte;

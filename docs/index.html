@@ -71,7 +71,7 @@
           <label for="voice-midi-bank">Bank</label>
           <select id="voice-midi-bank">
             <option value="0">Preset 1</option><option value="1">Preset 2</option>
-            <option value="3">Bank 3</option><option value="2">Custom</option>
+            <option value="3">Bank 3</option><option value="4">Internal</option><option value="2">Custom</option>
           </select>
           <label for="voice-midi-program">Program</label>
           <input id="voice-midi-program" type="number" min="1" max="128" value="1" required>
@@ -120,7 +120,7 @@
 
     <section id="build" aria-labelledby="build-heading">
       <h2 id="build-heading">Build from a VL-70m</h2>
-      <p>Select your preset source and <a href="https://www.nortonmusic.com/BEST-OF.LIB">BEST-OF.LIB</a>. The ROM-only profile builds all ten onboard demos from your ROM and uses reconstructed startup and room reverb. A saved MIDI voice set requires the full-effects base below.</p>
+      <p>Select your preset source and <a href="https://www.nortonmusic.com/BEST-OF.LIB">BEST-OF.LIB</a>. The ROM-only profile builds the 64 factory Internal setups and all ten onboard demos from your ROM. It uses reconstructed startup and room reverb. A saved MIDI voice set requires the full-effects base below.</p>
       <fieldset class="installer" id="rom-fields" disabled>
         <legend>Preset and Windlist files</legend>
         <label for="rom">VL-70m ROM dump (1 MiB) or saved MIDI voice set (.syx)</label>

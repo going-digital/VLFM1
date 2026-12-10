@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BANK_BYTES = 384 * 1024
 ASSETS = {
     "factory_bank": f"uint8_t factory_bank[{BANK_BYTES}]",
+    "factory_internal_offset": "uint32_t factory_internal_offset",
     "factory_bank_size": "uint32_t factory_bank_size",
     "factory_initial": "uint8_t factory_initial[FMPM_DSP_INIT_BYTES]",
     "factory_post": "uint8_t factory_post[FMPM_DSP_POST_BYTES]",
@@ -99,19 +100,10 @@ def stage_template(platform, output):
         f"case CONSTANT_{name}: return float_bits({value});\n" for name, value in constants.items()
     ))
     shutil.copy2(ROOT / "profiles/rom-only/room.inc", app / "rom_room.inc")
-    canonical = (ROOT / "fm1" / "app.c").read_text()
     app_source = app / "app.c"
-    source = app_source.read_text()
-    source = source.replace("sizeof(factory_bank)", "factory_bank_size")
-    cache = "static PLAT_POOL struct fmpm_patch_cache fmpm_patch_scratch;"
-    source = replace(source, cache, "enum { FMPM_BANK_STEPS = 12 };\n" + cache)
-    before, after = "        int banks = slot_count ? 3 : 2;", "        if (bank == FMPM_CUSTOM_BANK) {"
-    canonical_start = canonical.index("#if FMPM_WINDLIST_COUNT")
-    canonical_end = canonical.index(after, canonical.index(before, canonical_start))
-    at = source.index(before)
-    source = source[:at] + canonical[canonical_start:canonical_end] + source[source.index(after, at):]
-    source = source.replace("bank_step = select % 6 + enter;", "bank_step = select % 12 + enter;")
-    source = source.replace("bank_step + bank_step) % 6;", "bank_step + bank_step) % 12;")
+    source = app_source.read_text().replace("sizeof(factory_bank)", "factory_bank_size")
+    source = replace(source, '#include "factory_assets.inc"', '#include "factory_assets.inc"\n'
+                     '#define factory_internal (factory_internal_offset ? factory_bank + factory_internal_offset : NULL)')
     app_source.write_text(source)
     return platform, app
 

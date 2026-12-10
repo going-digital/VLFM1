@@ -59,9 +59,12 @@ uint32_t app_voice_edit_packet(const uint8_t *frame, uint32_t size);
 #define FMPM_FACTORY_REVERB 0
 #endif
 
-enum { OBJ_PANEL, OBJ_BLE, OBJ_WIND_SETUP, OBJ_CUSTOM_FIRST, OBJ_NOBJ = OBJ_CUSTOM_FIRST + 6 };
+enum { OBJ_PANEL, OBJ_BLE, OBJ_WIND_SETUP, OBJ_CUSTOM_FIRST, OBJ_INTERNAL_FIRST = OBJ_CUSTOM_FIRST + 6, OBJ_NOBJ = OBJ_INTERNAL_FIRST + 7 };
 #define APP_STORE_MAP {0xDC000u, 0xDE000u, 0xDA000u, 0xC0000u, 0xC2000u, 0xC4000u, \
-                      0xC6000u, 0xC8000u, 0xCA000u}
+                      0xC6000u, 0xC8000u, 0xCA000u, 0xCC000u, 0xCE000u, 0xD0000u, 0xD2000u, \
+                      0xD4000u, 0xD6000u, 0xD8000u}
+/* Reuse the store's RAM for the Internal bank's group being committed. */
+#define APP_STORE_BOUNCE 1
 
 void app_init(void);
 void app_render(int32_t *lr, uint32_t frames, uint32_t master_q12);

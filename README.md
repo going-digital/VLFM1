@@ -9,6 +9,6 @@ VLFM1 is a monophonic wind synthesizer for the **M-VAVE FM-1**, written in C. It
 - [Validation and known issues](docs/VALIDATION.md) records which builds passed which tests.
 - [Third-party notices](NOTICE.md) records dependency and asset provenance.
 
-The 360 MHz stock-bank profile uses both CPU cores. With the full local inputs, it includes the onboard demos, the effect engine, USB MIDI and audio, Bluetooth MIDI, and experimental SBC Bluetooth audio. The optional ZX0 profile keeps the 256 stock presets and adds 37 Windlist voices. Cold preset changes immediately followed by a note can underrun in that profile on a physical FM-1.
+The 360 MHz stock-bank profile uses both CPU cores. It provides 64 writable Internal slots and six Custom slots. With the full local inputs, it includes the onboard demos, the effect engine, USB MIDI and audio, Bluetooth MIDI, and experimental SBC Bluetooth audio. The optional ZX0 profile keeps the 256 stock presets and adds 37 Windlist voices. Cold preset changes immediately followed by a note can underrun in that profile on a physical FM-1.
 
 Yamaha ROM dumps, generated voice and demo data, and packaged firmware are local build inputs or outputs. The repository contains the C source, generators, and the reproducible staging profile. VLFM1 is an independent project for M-VAVE hardware. [FM-1 hardware reference](https://github.com/daviddwlee84/M-VAVE_FM-1) · [fm1-base](https://github.com/charlesvestal/fm1-base)

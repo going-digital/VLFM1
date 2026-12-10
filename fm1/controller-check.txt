@@ -1,0 +1,186 @@
+# Run with the fm1-base host simulator on a 360 MHz build.
+wait 100
+expect channel 0
+expect breath_mode 0
+expect receive_sysex 1
+
+# Yamaha receive-channel messages, All from SysEx and Off from the panel.
+sysex F043105700000A03F7
+midi TRS 90 3C 60
+wait 30
+expect note 128
+midi TRS 93 3C 60
+wait 30
+expect note 60
+midi TRS 83 3C 00
+sysex F043105700000A10F7
+midi TRS 99 3F 60
+wait 30
+expect channel 16
+expect note 63
+midi TRS 89 3F 00
+tap GLO
+turn K1 1
+wait 30
+expect channel 17
+midi TRS 99 3F 60
+wait 30
+expect note 128
+key 0 down
+wait 30
+expect note 53
+key 0 up
+wait 30
+expect engine_failed 0
+tap HOME
+sysex F043105700000A00F7
+
+# Velocity mode ignores external breath. A zero depth and offset 96 yield 64.
+sysex F043105700001001F7
+sysex F043105700001100F7
+sysex F043105700001260F7
+midi TRS 90 3C 60
+wait 30
+expect breath_mode 1
+expect breath 64
+midi TRS B0 02 01
+midi TRS B0 79 00
+wait 30
+expect breath 64
+sysex F043105700000B01F7
+midi TRS B0 0B 44
+wait 30
+expect breath 64
+expect expression 68
+midi TRS 80 3C 00
+
+# Touch EG moves toward zero at no pressure and near 126 at full pressure.
+sysex F043105700001002F7
+sysex F043105700001300F7
+sysex F043105700001400F7
+sysex F043105700001540F7
+sysex F043105700001600F7
+sysex F04310570000177FF7
+midi TRS D0 00 00
+midi TRS 90 3C 60
+wait 250
+expect breath_mode 2
+expect breath 0
+midi TRS D0 7F 00
+wait 250
+expect channel_pressure 127
+expect breath 126
+midi TRS 80 3C 00
+
+# Each lock governs only its own settings on Yamaha mode changes.
+sysex F043105700000B01F7
+sysex F043105700000C45F7
+sysex F043105700000E01F7
+sysex F043105700000F01F7
+sysex F043104C00007E00F7
+wait 30
+expect breath_cc 11
+expect breath_curve 5
+expect breath_mode 2
+expect wx_expand 0
+sysex F043105700000E00F7
+sysex F043105700000D01F7
+sysex F043105700000F01F7
+sysex F043105700007E01F7
+wait 30
+expect breath_cc 2
+expect breath_curve 0
+expect breath_mode 0
+expect wx_expand 1
+
+# The controller pages are the last four entries in GLO and wrap from Wind.
+tap GLO
+tap GLO
+turn SELECT -4
+tap SEL
+turn K1 1
+wait 30
+expect breath_mode 1
+tap GLO
+turn SELECT 2
+tap SEL
+turn SELECT 3
+turn K1 -14
+wait 30
+expect device_number 2
+sysex F043105700001002F7
+wait 30
+expect breath_mode 1
+sysex F043125700001002F7
+wait 30
+expect breath_mode 2
+sysex F043125708001850F7
+wait 30
+expect filter_offset 16
+turn SELECT -1
+turn K1 -1
+wait 30
+expect receive_sysex 0
+sysex F043125700001000F7
+wait 30
+expect breath_mode 2
+tap SAVE
+wait 40
+expect setup_save 1
+reboot
+wait 100
+expect breath_mode 2
+expect receive_sysex 0
+expect device_number 2
+expect wx_expand 1
+
+# Thru keeps the originating channel, blocks only note events, and never echoes to its input.
+tap GLO
+tap GLO
+turn SELECT -1
+tap SEL
+turn K1 1
+turn SELECT 1
+turn K1 -14
+wait 30
+expect midi_thru 1
+expect note_filter 2
+midi TRS 92 3D 65
+midi TRS B2 01 05
+midi TRS 93 3D 66
+midi USB 94 3E 68
+wait 30
+expect_no_out USB 92 3D 65
+expect_out USB B2 01 05
+expect_out USB 93 3D 66
+expect_no_out USB 94 3E 68
+tap HOME
+tap GLO
+turn K1 1
+wait 30
+expect channel 1
+expect note_filter 1
+expect engine_failed 0
+
+# In XG mode a recognized VL-XG voice recall also moves the Note Filter.
+tap GLO
+turn SELECT -2
+tap SEL
+turn SELECT 2
+turn K1 1
+wait 30
+expect receive_sysex 1
+sysex F043124C00007E00F7
+sysex F043125700000A10F7
+midi TRS B4 00 51
+midi TRS B4 20 70
+midi TRS C4 15 00
+wait 40
+expect bank 1
+expect program 117
+expect note_filter 4
+sysex F043125700007E01F7
+midi TRS C5 16 00
+wait 40
+expect program 118
+expect note_filter 4

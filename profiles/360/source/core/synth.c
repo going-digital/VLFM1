@@ -626,8 +626,14 @@ int fmpm_synth_replace_voice(struct fmpm_synth *synth, const uint8_t record[FMPM
 int fmpm_synth_preview_voice(struct fmpm_synth *synth, const uint8_t record[FMPM_PATCH_BYTES],
                              const struct fmpm_voice_overrides *edit)
 {
+    return fmpm_synth_preview_parts(synth, record, record + FMPM_PATCH_COMMON_BYTES, NULL, edit);
+}
+
+int fmpm_synth_preview_parts(struct fmpm_synth *synth, const uint8_t *common,
+                             const uint8_t *element, const uint8_t *controls, const struct fmpm_voice_overrides *edit)
+{
     struct fmpm_performance *performance = &synth->performance;
-    if (fmpm_preset_load(&performance->preset, performance->tables, record) != 0)
+    if (fmpm_preset_load_parts(&performance->preset, performance->tables, common, element, controls) != 0)
         return -1;
     if (edit) {
         fmpm_voice_overrides_apply(&performance->preset, edit);

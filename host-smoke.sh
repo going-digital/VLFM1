@@ -60,7 +60,7 @@ if [ "$mode" = presets ]; then
     cp "$tables_path" "$stage/preset_tables.bin"
     "$zig_bin" build-exe "$stage/preset_check.zig" "$@" -lc -I"$project/firmware" \
         "$project/firmware/preset.c" "$project/firmware/patch_bank.c" \
-        "$project/firmware/performance.c" "$project/firmware/envelope.c" \
+        "$project/firmware/performance.c" "$project/firmware/internal_voice.c" "$project/firmware/envelope.c" \
         "$project/firmware/control_math.c" "$project/firmware/pitch.c" \
         "$project/firmware/modulation.c" "$project/firmware/voice_control.c" \
         "$project/firmware/voice_motion.c" -femit-bin="$stage/fmpm-presets"

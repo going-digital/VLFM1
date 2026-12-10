@@ -4,7 +4,7 @@
 #include "patch_bank.h"
 #include <stdbool.h>
 
-enum { FMPM_CURVE_GROUPS = 69, FMPM_ELEMENT_BYTES = 0x56b };
+enum { FMPM_CURVE_GROUPS = 69, FMPM_ELEMENT_BYTES = 0x56b, FMPM_PATCH_COMMON_BYTES = FMPM_PATCH_BYTES - FMPM_ELEMENT_BYTES };
 enum {
     FMPM_MODEL_RESONATOR = 1u << 0,
     FMPM_MODEL_TRANSITION_TIMING = 1u << 1,
@@ -49,6 +49,8 @@ uint8_t *fmpm_voice_override_part(struct fmpm_voice_overrides *edit, unsigned ad
 void fmpm_preset_init(struct fmpm_preset *preset, const struct fmpm_preset_tables *tables);
 int fmpm_preset_load(struct fmpm_preset *preset, const struct fmpm_preset_tables *tables,
                      const uint8_t record[FMPM_PATCH_BYTES]);
+int fmpm_preset_load_parts(struct fmpm_preset *preset, const struct fmpm_preset_tables *tables,
+                           const uint8_t *common, const uint8_t *element, const uint8_t *controls);
 int fmpm_preset_mode(const struct fmpm_preset *preset);
 uint8_t fmpm_preset_event_key(const struct fmpm_preset *preset, uint8_t midi_key);
 int fmpm_preset_control_key(const struct fmpm_preset *preset, uint8_t midi_key);

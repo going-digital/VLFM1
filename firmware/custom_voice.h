@@ -19,7 +19,7 @@ struct fmpm_custom_bulk_reader {
 struct fmpm_custom_block {
     const uint8_t *payload;
     uint8_t device, slot;
-    bool element;
+    bool element, internal, request;
 };
 
 struct fmpm_custom_voice {
@@ -27,8 +27,8 @@ struct fmpm_custom_voice {
     uint8_t device, slot, received;
 };
 
-/* Zero-initialize the reader. Returns 1 for a checked Custom block, 0 for
- * an incomplete or unrelated message, and -1 for a malformed Custom block.
+/* Zero-initialize the reader. Returns 1 for a checked Custom or Internal block (including an
+ * Internal request), 0 when incomplete or unrelated, or -1 when malformed.
  * The decoded block borrows the reader's buffer until the next byte. */
 int fmpm_custom_bulk_feed(struct fmpm_custom_bulk_reader *reader, uint8_t byte,
                           struct fmpm_custom_block *block);

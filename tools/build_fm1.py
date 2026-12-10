@@ -35,6 +35,7 @@ from fm1_reverb_record_assets import write_compact_records
 from fm1_pitch_change_assets import load_pitch_change, write_pitch_change
 from check_reverb_layout import bank_records, packed_history_samples, patch_settings, smallest_equivalent_ring
 from native_eq_tables import write_tables as write_native_eq_tables
+from internal_factory import write_internal_asset
 from pack_factory import PATCH_COUNT, PATCHES_PER_BLOCK, pack, synth_tables, xg_voices
 
 
@@ -1310,7 +1311,8 @@ def main():
         parser.error(f"Could not find fm1-base builder at {builder}")
     layout.mkdir(parents=True, exist_ok=True)
     for name in ("app.c", "panel_lcd.inc", "home_lcd.inc", "home_lcd_font.inc", "home_lcd_font-LICENSE.txt",
-                 "effect_resolver.inc", "voice_editor.inc"):
+                 "effect_resolver.inc", "voice_editor.inc",
+                 "controller.h", "controller.inc", "controller_sysex.inc", "controller_menu.inc", "internal_store.inc", "internal_midi.inc"):
         shutil.copyfile(project / "fm1" / name, layout / name)
     app_header = (project / "fm1" / "app.h").read_text()
     if parallel_render:
@@ -1423,6 +1425,7 @@ def main():
         if experimental:
             generate_pressure_table(project, layout, args.research)
         rom = (args.research / "vl70m_swapped.bin").read_bytes()
+        write_internal_asset(layout / "internal_assets.inc", rom)
         demos = DemoEffects.read(args.research, rom) if args.experimental_custom_effects else None
         if args.demo_playback:
             write_demo_assets(layout / "demo_assets.inc", args.research, rom)

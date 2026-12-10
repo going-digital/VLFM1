@@ -61,6 +61,7 @@ static void fmpm_draw_home_patch(const struct fmpm_panel_view *view, int top, un
 #if FMPM_WINDLIST_COUNT
         [FMPM_WINDLIST_BANK] = "BANK 3",
 #endif
+        [FMPM_INTERNAL_BANK] = "INTERNAL",
     };
     char program[] = "PGM 000";
     unsigned number = (unsigned)view->program + 1u;
@@ -83,7 +84,7 @@ static void fmpm_draw_home_status(int top)
     if (fmpm_custom_ready)
         cv_text(13, 67 - top, &FONT_S, "Saving Custom", FMPM_LCD_INK);
     else if (fmpm_ui.custom_result == FMPM_SAVE_FAILED)
-        cv_text(13, 67 - top, &FONT_S, "Custom save failed", FMPM_LCD_INK);
+        cv_text(13, 67 - top, &FONT_S, fmpm_ui.internal_save ? "Internal save failed" : "Custom save failed", FMPM_LCD_INK);
     else if (fmpm_ui.custom_result == FMPM_SAVE_OK)
-        cv_text(13, 67 - top, &FONT_S, "Custom saved", FMPM_LCD_INK);
+        cv_text(13, 67 - top, &FONT_S, fmpm_ui.internal_save ? "Internal saved" : "Custom saved", FMPM_LCD_INK);
 }

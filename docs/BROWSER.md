@@ -55,7 +55,7 @@ The VL-70m emulator returned 3,840 bulk frames across both stock banks. The raw 
 
 ### Read from an FM-1
 
-Connect the FM-1 in USB device mode with a ROM-only build that supports voice export. Under **Read voices from an FM-1 over USB MIDI**, select the FM-1 input and output, then choose a bank and program. Reading a voice or whole bank uses a dedicated read-only USB SysEx request and leaves the playing preset selected. Empty Custom slots are skipped. Save a `.vlbank` or `.vlvoice` to preserve the complete contents of a Custom slot, including any FM-1 extensions.
+Connect the FM-1 in USB device mode with a ROM-only build that supports voice export. Under **Read voices from an FM-1 over USB MIDI**, select the FM-1 input and output, then choose a bank and program. Reading a voice or whole bank uses a dedicated read-only USB SysEx request and leaves the playing preset selected. Empty Custom slots are skipped. Browser-built ROM-only firmware initializes unwritten Internal slots with the 64 Yamaha factory setups reconstructed from the local ROM. **Internal** export flattens the selected slot’s settings and referenced model into a portable voice record. Save a `.vlbank` or `.vlvoice` to preserve the complete contents of a Custom slot, including any FM-1 extensions.
 
 Yamaha ROM slots and VLFM1 factory slots use native Yamaha records. Copying an extended Custom voice into a factory bank prompts before using its native record. The source voice keeps its extensions. ROM exports contain the two Yamaha preset banks. The separate Windlist bank is included in the FM-1 package.
 

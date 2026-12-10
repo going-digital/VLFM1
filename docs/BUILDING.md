@@ -55,14 +55,14 @@ The build script copies the pinned platform, applies the 360 MHz platform patch,
 
 ```sh
 python tools/build_360.py local/deps/fm1-base local/assets/360-stock \
-  --output build/vlfm1-360 --sdk "$AC79_SDK"
+  --rom local/vl70m_swapped.bin --output build/vlfm1-360 --sdk "$AC79_SDK"
 ```
 
-Use a fresh output directory. Add `--stage-only` to prepare the sources or `--host` for the desktop simulator:
+Use a fresh output directory. The optional `--rom` input reconstructs Yamaha’s 64 factory Internal setups locally. The ZX0 packer takes the stock ROM and generates these setups automatically. Add `--stage-only` to prepare the sources or `--host` for the desktop simulator:
 
 ```sh
 python tools/build_360.py local/deps/fm1-base local/assets/360-stock \
-  --output build/vlfm1-host --host
+  --rom local/vl70m_swapped.bin --output build/vlfm1-host --host
 mkdir -p build/vlfm1-host/check
 build/vlfm1-host/app/build/host/fmpm_host fm1/panel-check.txt build/vlfm1-host/check
 build/vlfm1-host/app/build/host/fmpm_host fm1/editor-check.txt build/vlfm1-host/check
@@ -113,4 +113,6 @@ python tools/pack_zx0_presets.py local/vl70m_swapped.bin local/windlist/windlist
 python build/vlfm1-360/platform/tools/build.py build/vlfm1-zx0/firmware --sdk "$AC79_SDK"
 ```
 
-The ZX0 package adds a separate **WINDLIST** bank. Use Bank Select MSB 33, LSB 3, and Program Change 0–36. The generated `windlist-programs.tsv` maps those voices back to the published positions. [Cold-recall limitations](VALIDATION.md#zx0-stock-plus-windlist)
+The ZX0 packer defaults to one compressed stream per voice to reduce decoding work on a cache miss. It expands the app slot to at least `0xB8000` for these streams. The package adds Windlist as **BANK 3** on the panel. Use Bank Select MSB 33, LSB 4, and Program Change 0–36. The Yamaha-standard LSB 3 selects **INTERNAL** in current firmware. The generated `windlist-programs.tsv` maps those voices back to the published positions. [Cold-recall validation](VALIDATION.md#zx0-stock-plus-windlist)
+
+The ZX0 profile queues four 256-frame blocks for live wired playback and USB capture. At 44.1 kHz, the two blocks added since the earlier ZX0 build account for about 11.6 ms of extra live latency.

@@ -1,5 +1,5 @@
 /* The audio owner prepares and auditions the draft. The panel owns it
- * between requests, and the regular Custom save service commits it. */
+ * between requests, and the main loop commits it to the selected bank. */
 enum fmpm_editor_format {
     EDIT_PART, EDIT_CENTERED_PART, EDIT_DETUNE, EDIT_MISC, EDIT_CENTERED_MISC, EDIT_HEADER, EDIT_NAME,
     EDIT_EFFECT, EDIT_EFFECT_INFO, EDIT_EFFECT_ROUTE, EDIT_EQ, EDIT_VARIATION_EQ, EDIT_STEREO_EQ,
@@ -271,12 +271,14 @@ static unsigned fmpm_menu_step(int item, int step, int count)
 
 static uint8_t *fmpm_editor_record(void)
 {
-    return fmpm_custom_pending[fmpm_editor.slot].record;
+    return fmpm_editor.dest_bank == FMPM_INTERNAL_BANK ? fmpm_internal_draft.common :
+        fmpm_custom_pending[fmpm_editor.slot].record;
 }
 
 static uint8_t *fmpm_editor_element(void)
 {
-    return fmpm_editor_record() + FMPM_PATCH_BYTES - FMPM_ELEMENT_BYTES;
+    return fmpm_editor.dest_bank == FMPM_INTERNAL_BANK ? fmpm_internal_draft.controls :
+        fmpm_editor_record() + FMPM_PATCH_COMMON_BYTES;
 }
 
 static uint8_t *fmpm_editor_name(unsigned length)
@@ -329,6 +331,10 @@ static uint8_t *fmpm_editor_value(const struct fmpm_editor_parameter *parameter)
 
 static bool fmpm_editor_field_visible(const struct fmpm_editor_parameter *parameter)
 {
+    if (fmpm_editor.dest_bank == FMPM_INTERNAL_BANK &&
+        (parameter->format == EDIT_MODEL_OPTION ||
+         (parameter->format >= EDIT_ELEMENT && parameter->address >= FMPM_INTERNAL_CONTROLS)))
+        return false;
 #if FMPM_FACTORY_MODULATION && FMPM_CUSTOM_EFFECTS
     if (parameter->group == EDIT_CHORUS && parameter->format == EDIT_EFFECT && parameter->address == 22) {
         unsigned type = *fmpm_editor_effect(20);
@@ -584,7 +590,10 @@ static void fmpm_editor_close(void)
 static void fmpm_editor_stage_save(void)
 {
     fmpm_editor_set_phase(VOICE_EDITOR_SAVING);
-    fmpm_custom_ready |= (uint8_t)(1u << fmpm_editor.slot);
+    if (fmpm_editor.dest_bank == FMPM_INTERNAL_BANK)
+        fmpm_internal_draft.overrides = fmpm_editor.overrides;
+    else
+        fmpm_custom_ready |= (uint8_t)(1u << fmpm_editor.slot);
 }
 
 static void fmpm_editor_save_draft(void)
@@ -633,14 +642,16 @@ static int fmpm_editor_shortcut(uint32_t pressed)
 static bool fmpm_editor_select_slot(void)
 {
     uint8_t slot = fmpm_editor.slot;
-    const uint8_t *existing = fmpm_custom_slots[slot];
+    bool internal = fmpm_editor.dest_bank == FMPM_INTERNAL_BANK;
+    bool existing = internal || fmpm_custom_slots[slot] != NULL;
+    unsigned revision = internal ? 0 : fmpm_custom_revision[slot];
     if (existing && fmpm_editor.copy &&
-        (!fmpm_editor.replace_confirmed || fmpm_editor.confirmed_revision != fmpm_custom_revision[slot])) {
+        (!fmpm_editor.replace_confirmed || fmpm_editor.confirmed_revision != revision)) {
         fmpm_editor.replace_confirmed = true;
-        fmpm_editor.confirmed_revision = fmpm_custom_revision[slot];
+        fmpm_editor.confirmed_revision = (uint16_t)revision;
         return false;
     }
-    if ((fmpm_custom_ready & (1u << slot)) || fmpm_custom_pending[slot].received) {
+    if (!internal && ((fmpm_custom_ready & (1u << slot)) || fmpm_custom_pending[slot].received)) {
         fmpm_editor.import_busy = true;
         return false;
     }
@@ -658,9 +669,12 @@ static bool fmpm_editor_buttons(uint32_t pressed)
         if (pressed & home || (!copy && shortcut < 0))
             return false;
         uint32_t lock = plat_lock();
+        unsigned source = fmpm_display.bank;
+        bool writable = source == FMPM_CUSTOM_BANK || source == FMPM_INTERNAL_BANK;
         fmpm_editor = (struct fmpm_voice_editor){
-            .source_bank = fmpm_display.bank, .source_program = fmpm_display.program,
-            .copy = copy || fmpm_display.bank != FMPM_CUSTOM_BANK,
+            .source_bank = (uint8_t)source, .source_program = fmpm_display.program,
+            .dest_bank = source == FMPM_INTERNAL_BANK ? FMPM_INTERNAL_BANK : FMPM_CUSTOM_BANK,
+            .copy = copy || !writable,
             .group = shortcut < 0 ? EDIT_VOICE : (uint8_t)shortcut,
             .menu_entry = (pressed & menus) != 0,
             .key = 60,
@@ -669,7 +683,7 @@ static bool fmpm_editor_buttons(uint32_t pressed)
         fmpm_ui.page = FMPM_VOICE_EDITOR;
         fmpm_ui.custom_result = FMPM_SAVE_READY;
         fmpm_editor_set_phase(VOICE_EDITOR_DESTINATION);
-        if (fmpm_editor.copy) {
+        if (fmpm_editor.copy && fmpm_editor.dest_bank == FMPM_CUSTOM_BANK) {
             for (unsigned i = 0; i < FMPM_CUSTOM_SLOTS; ++i)
                 if (!fmpm_custom_slots[i]) {
                     fmpm_editor.slot = (uint8_t)i;
@@ -677,7 +691,8 @@ static bool fmpm_editor_buttons(uint32_t pressed)
                 }
         } else {
             fmpm_editor.slot = fmpm_editor.source_program;
-            fmpm_editor_select_slot();
+            if (!fmpm_editor.copy)
+                fmpm_editor_select_slot();
         }
         plat_unlock(lock);
         return true;
@@ -695,8 +710,13 @@ static bool fmpm_editor_buttons(uint32_t pressed)
             plat_unlock(lock);
             return true;
         }
-        if (slot_step && fmpm_editor.copy) {
-            fmpm_editor.slot = (uint8_t)fmpm_menu_step(fmpm_editor.slot, slot_step, FMPM_CUSTOM_SLOTS);
+        if (fmpm_editor.copy && (slot_step || field_step)) {
+            if (field_step % 2) {
+                fmpm_editor.dest_bank = fmpm_editor.dest_bank == FMPM_INTERNAL_BANK ? FMPM_CUSTOM_BANK : FMPM_INTERNAL_BANK;
+                fmpm_editor.slot = 0;
+            }
+            unsigned slots = fmpm_editor.dest_bank == FMPM_INTERNAL_BANK ? FMPM_INTERNAL_SLOTS : FMPM_CUSTOM_SLOTS;
+            fmpm_editor.slot = (uint8_t)fmpm_menu_step(fmpm_editor.slot, slot_step, slots);
             fmpm_editor.replace_confirmed = fmpm_editor.import_busy = false;
             fmpm_editor.save_result = FMPM_SAVE_READY;
             fmpm_ui.redraw = true;
@@ -742,7 +762,8 @@ static bool fmpm_editor_buttons(uint32_t pressed)
             }
         } else if (phase == VOICE_EDITOR_MENU) {
             unsigned first = fmpm_editor.group >= EDIT_REVERB ? EDIT_REVERB : EDIT_CONTROL;
-            unsigned count = first == EDIT_REVERB ? EDIT_GROUPS - EDIT_REVERB : EDIT_REVERB;
+            unsigned count = first == EDIT_REVERB ? EDIT_GROUPS - EDIT_REVERB :
+                fmpm_editor.dest_bank == FMPM_INTERNAL_BANK ? EDIT_CURVES : EDIT_REVERB;
             fmpm_editor.group = (uint8_t)(first + fmpm_menu_step(fmpm_editor.group - first, field_step, count));
             if (pressed & enter)
                 fmpm_editor_open_group();
@@ -790,18 +811,27 @@ static void fmpm_editor_audio(void)
 {
     unsigned slot = fmpm_editor.slot;
     unsigned phase = fmpm_editor.phase;
-    bool current = fmpm_voice.performance.bank == FMPM_CUSTOM_BANK && fmpm_voice.performance.program == slot;
+    unsigned dest = fmpm_editor.dest_bank;
+    bool internal = dest == FMPM_INTERNAL_BANK;
+    struct fmpm_performance *perf = &fmpm_voice.performance;
+    bool current = perf->bank == dest && perf->program == slot;
     bool preview = (phase == VOICE_EDITOR_FIELDS || phase == VOICE_EDITOR_MENU) &&
         fmpm_editor.preview_pending && current && fmpm_voice.performance.active_note == NO_NOTE;
     bool validate = phase == VOICE_EDITOR_VALIDATING;
     if (preview || validate) {
         fmpm_editor.preview_pending = false;
-        int result = current ? 0 : fmpm_synth_select(&fmpm_voice, FMPM_CUSTOM_BANK, slot, NULL);
-        if (!result)
+        int result = current ? 0 : fmpm_synth_select(&fmpm_voice, dest, slot, NULL);
+        if (!result && internal) {
+            const uint8_t *base = fmpm_performance_voice_record(perf, fmpm_internal_draft.bank,
+                                                               fmpm_internal_draft.program, NULL);
+            result = base ? fmpm_synth_preview_parts(&fmpm_voice, fmpm_internal_draft.common,
+                base + FMPM_PATCH_COMMON_BYTES, fmpm_internal_draft.controls, &fmpm_editor.overrides) : -1;
+        } else if (!result) {
             result = fmpm_synth_preview_voice(&fmpm_voice, fmpm_editor_record(), &fmpm_editor.overrides);
+        }
         fmpm_editor.preview_failed = result != 0;
         if (fmpm_editor.preview_failed)
-            fmpm_audio.failed |= fmpm_synth_select(&fmpm_voice, FMPM_CUSTOM_BANK, slot, NULL) < 0;
+            fmpm_audio.failed |= fmpm_synth_select(&fmpm_voice, dest, slot, NULL) < 0;
         fmpm_editor.previewed = !fmpm_editor.preview_failed;
         fmpm_restart_effects();
         if (validate) {
@@ -818,16 +848,37 @@ static void fmpm_editor_audio(void)
         }
     } else if (phase == VOICE_EDITOR_LOADING) {
         unsigned bank = fmpm_editor.source_bank, program = fmpm_editor.source_program;
-        const uint8_t *record = bank == FMPM_CUSTOM_BANK ?
-            (program < FMPM_CUSTOM_SLOTS ? fmpm_custom_slots[program] : NULL) :
-            fmpm_patch_read_cached(factory_bank, sizeof(factory_bank), bank, program, &fmpm_patch_scratch);
+        struct fmpm_internal_voice overlay;
+        const struct fmpm_internal_voice *saved = NULL;
+        if (bank == FMPM_INTERNAL_BANK) {
+            saved = fmpm_performance_internal(perf, program, &overlay);
+            bank = saved ? saved->bank : 1;
+            if (saved)
+                program = saved->program;
+        }
+        const uint8_t *record = fmpm_performance_voice_record(perf, bank, program, NULL);
         if (!record || !fmpm_valid_custom(record)) {
             fmpm_editor.save_result = FMPM_SAVE_FAILED;
             fmpm_editor_set_phase(VOICE_EDITOR_DESTINATION);
             return;
         }
-        memcpy(fmpm_editor_record(), record, FMPM_PATCH_BYTES);
-        if (bank == FMPM_CUSTOM_BANK && (fmpm_custom_extended & (1u << program))) {
+        if (saved && saved->version == FMPM_INTERNAL_NATIVE_VERSION) {
+            fmpm_internal_materialize(&overlay, saved, record, perf->tables);
+            saved = &overlay;
+        }
+        memcpy(fmpm_editor_record(), saved ? saved->common : record, FMPM_PATCH_COMMON_BYTES);
+        if (internal) {
+            fmpm_internal_draft.bank = (uint8_t)bank;
+            fmpm_internal_draft.program = (uint8_t)program;
+            fmpm_internal_draft.version = FMPM_INTERNAL_VERSION;
+        } else {
+            memcpy(fmpm_editor_element(), record + FMPM_PATCH_COMMON_BYTES, FMPM_ELEMENT_BYTES);
+        }
+        memcpy(fmpm_editor_element(), saved ? saved->controls : record + FMPM_PATCH_COMMON_BYTES,
+               FMPM_INTERNAL_CONTROLS);
+        if (saved) {
+            fmpm_editor.overrides = saved->overrides;
+        } else if (bank == FMPM_CUSTOM_BANK && (fmpm_custom_extended & (1u << program))) {
             memcpy(&fmpm_editor.overrides, record + FMPM_PATCH_BYTES, FMPM_LEGACY_OVERRIDE_BYTES);
             fmpm_editor.overrides.model_options = fmpm_custom_model_options & (1u << program)
                 ? record[FMPM_CUSTOM_LEGACY_EDIT_BYTES] : 0;
@@ -840,13 +891,12 @@ static void fmpm_editor_audio(void)
             fmpm_editor_enter_draft();
     } else if (phase == VOICE_EDITOR_RECALLING || phase == VOICE_EDITOR_DISCARDING) {
         bool recall = phase == VOICE_EDITOR_RECALLING || (fmpm_editor.previewed && current);
-        int result = recall ? fmpm_synth_select(&fmpm_voice, FMPM_CUSTOM_BANK, slot, NULL) : 0;
+        int result = recall ? fmpm_synth_select(&fmpm_voice, dest, slot, NULL) : 0;
         fmpm_editor.preview_failed = false;
         fmpm_editor.previewed = false;
         if (recall && !result) {
-            struct fmpm_performance *perf = &fmpm_voice.performance;
             perf->sources[0] = 33;
-            perf->sources[32] = FMPM_CUSTOM_BANK;
+            perf->sources[32] = fmpm_midi_bank_lsb(dest);
             fmpm_update_note_owner();
             fmpm_clear_note_owners();
             fmpm_restart_effects();

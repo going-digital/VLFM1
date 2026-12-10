@@ -81,7 +81,7 @@ def compile_controller(directory):
     target = directory / "controller.so"
     firmware = PROJECT / "firmware"
     subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-O2", "-shared", "-fPIC", "-I", firmware,
-                    source, *(firmware / name for name in ("performance.c", "preset.c", "patch_bank.c")),
+                    source, *(firmware / name for name in ("performance.c", "internal_voice.c", "preset.c", "patch_bank.c")),
                     "-o", target], check=True)
     library = ctypes.CDLL(str(target))
     library.reset.argtypes = [ctypes.c_char_p]

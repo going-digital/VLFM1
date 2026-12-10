@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include "custom_voice.h"
+#include "internal_voice.h"
 
 /* Give each incoming MIDI port its own parser so running status remains local. */
 struct fmpm_midi_parser {
@@ -28,6 +29,8 @@ struct fmpm_xg_voice {
     uint8_t program, alternate_mask, factory[8];
 };
 
+enum fmpm_breath_mode { FMPM_BREATH_WIND, FMPM_BREATH_VELOCITY, FMPM_BREATH_TOUCH };
+
 struct fmpm_performance {
     struct fmpm_preset preset;
     const struct fmpm_preset_tables *tables;
@@ -37,8 +40,10 @@ struct fmpm_performance {
     const struct fmpm_xg_voice *xg_voices;
     /* The caller owns the slot pointers and their records. A null entry is empty. */
     const uint8_t *const *custom_voices;
+    const struct fmpm_internal_voice *const *internal_groups;
+    const uint8_t *internal_factory;
     uint32_t held[4];
-    uint32_t note_random;
+    uint32_t note_random, touch_generation;
     uint8_t note_pan;
     uint8_t sources[128];
     uint8_t rpn[2], nrpn[2], rpn_seen, nrpn_seen, parameter_kind;
@@ -46,6 +51,7 @@ struct fmpm_performance {
     uint8_t receive_channel, bank, program;
     uint8_t active_note, velocity, xg_voice_count;
     uint8_t custom_edit_mask, custom_model_options_mask;
+    uint8_t breath_mode, breath_velocity_depth, breath_velocity_offset;
     bool overrides_active;
 };
 
@@ -80,8 +86,13 @@ int fmpm_performance_init(struct fmpm_performance *state,
                           uint8_t scratch[FMPM_PATCH_GROUP_BYTES]);
 /* Attach after initialization. The audio owner reserves this storage for one
  * performance instance, and patch selection uses it in place of raw scratch. */
+const struct fmpm_internal_voice *fmpm_performance_internal(const struct fmpm_performance *state, unsigned slot,
+                                                            struct fmpm_internal_voice *factory);
+const uint8_t *fmpm_performance_voice_record(struct fmpm_performance *state, unsigned bank, unsigned program,
+                                             uint8_t scratch[FMPM_PATCH_GROUP_BYTES]);
 void fmpm_performance_cache_patches(struct fmpm_performance *state, struct fmpm_patch_cache *cache);
 uint8_t fmpm_part_velocity(const struct fmpm_preset *preset, uint8_t velocity);
+uint8_t fmpm_scaled_breath(uint8_t level, uint8_t depth, uint8_t offset);
 uint8_t fmpm_velocity_breath(uint8_t velocity);
 bool fmpm_expression_is_breath(const struct fmpm_preset *preset);
 enum { FMPM_VOICE_EDIT_PART, FMPM_VOICE_EDIT_MISC, FMPM_VOICE_EDIT_ELEMENT };

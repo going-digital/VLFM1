@@ -1,6 +1,6 @@
 # VLFM1 user manual
 
-VLFM1 is development firmware for the M-VAVE FM-1. It plays the Yamaha VL70-m’s two banks of 128 factory voices and can import six Yamaha Custom voices. The synth sounds one note at a time. It is designed for an external MIDI wind controller, with the onboard keys available for auditioning and playing.
+VLFM1 is development firmware for the M-VAVE FM-1. It plays the Yamaha VL70-m’s two banks of 128 factory voices, has 64 writable Internal slots, and can import six Yamaha Custom voices. The synth sounds one note at a time. It is designed for an external MIDI wind controller, with the onboard keys available for auditioning and playing.
 
 This guide covers the 360 MHz C firmware. The optional ZX0 build adds **BANK 3**, initialized with Windlist voices, alongside the original factory banks. See [build status](docs/VALIDATION.md) for known limitations. The FM-1 appears as **VL for FM-1** over USB MIDI. [M-VAVE FM-1 manual](https://manualf.oss-cn-hongkong.aliyuncs.com/manual/MIDI-KEYBOARD/FM-1-manual.pdf) · [Yamaha VL70-m owner’s manual](https://uk.yamaha.com/files/download/other_assets/6/314686/VL70mG1.pdf)
 
@@ -83,13 +83,39 @@ The FM-1 follows the Yamaha's select-and-adjust workflow. Turn **SELECT** to hig
 | **EDIT** | EDIT | Opens voice editing. Its groups are **Controllers**, **Filter & EG**, **Vibrato**, **Voice & Mixer**, **Tuning**, **Model Curves**, and **Expert Model**. |
 | **ENV** / **LFO** | FIL&EG / Vibrato | Shortcuts to the **Filter & EG** and **Vibrato** pages in the voice editor. |
 | **FX** | EFFECT | Opens **Reverb**, **Chorus**, **Variation**, **Distortion**, and **FX Setup** for the voice being edited. |
-| **GLO** | BREATH / UTIL / MIDI/WX | From HOME, opens **Wind**. Turn **SELECT** to choose MIDI channel, breath input, breath curve, or WX Lip. Turn **K1** to change it. Turn K1 clockwise for WX Expand and counterclockwise for Normal. Press **SAVE** to store the wind settings and keyboard octave. |
-| **GLO** again | UTIL | Opens the global page chooser. Turn **SELECT** and press **SEL** to open **Wind**, **USB**, **Bluetooth MIDI**, **Bluetooth audio** where available, or **Diagnostics**. From a global subpage, **GLO** returns to that chooser. |
-| **SAVE** | STORE | Copies a voice from HOME. Stores a draft in the editor or the wind setup on **Wind**. |
+| **GLO** | BREATH / UTIL / MIDI/WX | From HOME, opens **Wind**. Turn **SELECT** to choose MIDI channel, breath input, breath curve, or WX Lip. Turn **K1** to change it. Turn K1 clockwise for WX Expand and counterclockwise for Normal. Press **SAVE** to store the controller setup and keyboard octave. |
+| **GLO** again | UTIL | Opens the global page chooser. Turn **SELECT** and press **SEL** to open a page in the [global menu](#global-menu). |
+| **SAVE** | STORE | Copies a voice from HOME. Stores a draft in the editor or the complete controller setup on any of its five global pages. |
 | **SEQ**, then **PLAY/STOP** | UTIL → DEMO | Opens the demo list, then starts or stops playback. |
 | **MASTER** / **OCT− / OCT+** | POWER/VOL / FM-1 keyboard | Sets output volume or shifts onboard keys up to two octaves each way. Incoming MIDI keeps its original note numbers. |
 
-The FM-1 uses the Yamaha's standalone voice workflow with one active voice, two factory banks, and six Custom slots. **ARP**, **REC**, and **ALGORITHM** are unassigned. The FM-1 starts on Bank 1, Program 1 in USB device mode and reloads the saved wind setup.
+The FM-1 uses the Yamaha's standalone voice workflow with one active voice, two factory banks, 64 Internal slots, and six Custom slots. **ARP**, **REC**, and **ALGORITHM** are unassigned. The FM-1 starts on Bank 1, Program 1 in USB device mode and reloads the saved controller setup.
+
+### Global menu
+
+From **HOME**, press **GLO** once for **Wind** and twice for the chooser. In the chooser, turn **SELECT** to a page and press the **SEL** button to open it. On controller pages, turn **SELECT** to move between rows and **K1** to change a value. **GLO** returns from a page to the chooser. **HOME** returns to the voice display. **SAVE** on any controller page stores all five controller pages together with the panel keyboard octave.
+
+| Page | Fields in screen order |
+| --- | --- |
+| **Wind** | MIDI channel, Breath input, Breath curve, WX lip |
+| **USB** | **SEL** switches between USB device mode and USB MIDI host mode |
+| **Bluetooth MIDI** | **SELECT** chooses a device and **SEL** connects or disconnects it |
+| **Bluetooth audio** | Device, Scan, Connect, Reconnect last, Disconnect, Switch output. Available in builds with Bluetooth audio |
+| **Diagnostics** | Audio load and missed refills |
+| **Breath** | Mode, Velocity depth, Velocity offset, Touch EG time |
+| **Touch EG** | AT low depth, AT low offset, AT high depth, AT high offset |
+| **MIDI Setup** | Breath lock, WX lip lock, Receive SysEx, Device number |
+| **MIDI Thru** | MIDI output, Note filter |
+
+**Wind → MIDI channel** accepts 1–16, **All**, or **Off**. **All** merges channels into the single voice. **Off** disables playing and controlling the synth with MIDI channel messages. The panel keyboard, onboard demos and enabled Yamaha SysEx still work.
+
+**Breath → Mode** defaults to **BC/WX** for a wind controller. **Velocity** sets the breath level from each note's velocity. In Velocity and Touch EG, CC11 is available for the voice’s expression setting. **Touch EG** starts from that velocity-derived level and moves toward a target set by MIDI channel aftertouch. Velocity depth and offset set the initial response. Touch EG time changes how quickly the envelope moves, and the four **Touch EG** settings shape its response at zero and full pressure. The standard FM-1 keys supply a fixed velocity. Use a MIDI keyboard with channel aftertouch to play the full Touch EG response.
+
+**MIDI Setup → Breath lock** preserves the mode, breath input and curve when a sequencer sends Yamaha XG System On or Voice Mode On. **WX lip lock** independently preserves the lip mode. On a fresh setup both locks are off. An existing saved Wind setup is migrated with both locks on so its previous choices survive those messages. **Receive SysEx** and **Device number** apply to Yamaha parameter edits and Custom dumps. Device number **All** accepts every Yamaha device number. The VLFM1 browser librarian and updater use their own protocol.
+
+**MIDI Thru → MIDI output** defaults to **Off**. **USB** forwards incoming MIDI channel messages to the computer in USB device mode. **Bluetooth** forwards them to the computer or mobile device connected over Bluetooth MIDI. A packet never goes back to its incoming connection. Set **Note filter** to a channel to suppress forwarded note-on and note-off on that channel, or **Thru** to pass every channel. The filter leaves local playing and other MIDI channel messages alone. A numbered filter follows receive-channel changes made from the panel. After XG System On it also follows a successful VL-XG bank-alias program change. The FM-1's TRS MIDI jack is input-only.
+
+The FM-1 receives standard MIDI from WX and breath-controller interfaces. The original Yamaha's analog breath jack and dedicated WX connector have no FM-1 counterpart. See the [VL70-m controller settings](https://mybreathmymusic.com/wp-content/uploads/2016/05/Yamaha-VL70m-manual-English.pdf#page=100) and the [VLFM1 SysEx message table](docs/MIDI.md#global-controller-setup).
 
 ### Breath input
 
@@ -110,19 +136,25 @@ On **HOME**, select a bank with **SEL** or the **SELECT** encoder, then turn **P
 | Factory Bank 1 | 33 | 0 | 0–127 |
 | Factory Bank 2 | 33 | 1 | 0–127 |
 | Custom | 33 | 2 | 0–5 for slots 1–6 |
-| Bank 3, in the ZX0 build | 33 | 3 | 0–36 for programs 1–37 |
+| Internal | 33 | 3 | 0–63 for slots 1–64 |
+| Bank 3 (Windlist), in ZX0 builds | 33 | 4 | 0–36 for programs 1–37 |
 | VL-XG base or variation | 81 | 112–119 | Use the Yamaha VL-XG voice list. A missing variation uses the base voice if available. |
 | VL-XG explicit variation | 97 | 112–119 | Use the Yamaha VL-XG voice list. The current voice stays selected if there is no mapping. |
 
 The panel shows programs **1–128** for each original factory bank and **1–37** for **BANK 3**. For example, to select Bank 1, Program 64 (**Waterphn**), send CC0 = 33, CC32 = 0, and Program Change **63**. If your controller’s menus number programs from 1, select **64** there. A patch recall interrupts held notes and clears effect tails. Release the current note before switching voices during a performance. [Yamaha VL70-m List Book, factory banks and VL-XG voice maps](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf)
 
-## Copy and edit Custom voices
+Existing VLFM1 MIDI sequences for Windlist need CC32 changed from 3 to 4. The panel still displays **BANK 3** for Windlist, and the browser librarian keeps its existing bank IDs. [Yamaha native bank numbers](https://mybreathmymusic.com/wp-content/uploads/2016/05/Yamaha-VL70m-listbook.pdf#page=11)
 
-1. Select a voice in **BANK 1**, **BANK 2**, **BANK 3** when available, or **CUSTOM**. Press **SAVE** from HOME to copy it. **EDIT**, **FX**, **ENV**, or **LFO** on a factory voice opens the copy screen before editing. On a Custom voice, these buttons open its editor directly.
-2. Turn **PRESET** to pick a Custom slot. Press **SEL** or **SAVE** to copy. An occupied slot requires a second confirmation. Press **HOME** to cancel before copying.
-3. In the **EDIT** or **FX** menu, turn **SELECT** to choose a group and press **SEL** to open it. Turn **SELECT** to browse fields and **K1** to change a value. Press **EDIT** or **FX** to return to their menus or use **ENV** or **LFO** to jump directly to those groups. All pages share the same draft.
-4. Audition via the piano keys or your MIDI controller. The next phrase uses the draft once the current note has been released. Press **SAVE** between phrases to store the edited voice in its Custom slot.
-5. Press **HOME** to leave. If you have unsaved changes, use **SELECT** and **SEL** to keep editing or discard the draft. **SAVE** on that prompt stores the draft and returns to HOME.
+## Copy and edit Internal or Custom voices
+
+1. Choose a source voice, then press **SAVE** from HOME. On **COPY TO**, turn **SELECT** to choose **Custom** or **Internal**, and turn **PRESET** to choose the slot. Press **SEL** or **SAVE** to copy, and confirm again when the destination already has a voice. **HOME** cancels before copying.
+2. From a selected Internal or Custom slot, use **EDIT**, **FX**, **ENV**, or **LFO** to edit the slot. In the **EDIT** or **FX** menu, turn **SELECT** to choose a group and press **SEL** to open it. Turn **SELECT** to browse fields and **K1** to change a value. **ENV** and **LFO** jump to their groups. All pages share the same draft.
+3. Audition from the keys or your MIDI controller. The next phrase uses the draft once the current note has been released. Press **SAVE** between phrases to store the edited voice. A flash erase can interrupt audio during a save.
+4. Press **HOME** to leave. If you have unsaved changes, use **SELECT** and **SEL** to keep editing or discard the draft. **SAVE** on that prompt stores the draft and returns to HOME.
+
+Internal slots store the voice name, performance, controller and effect settings, plus the location of the underlying model. Builds made with the local VL70-m ROM start with Yamaha’s original 64 Internal setups, including their note shifts and vibrato settings. Any saved slot takes priority over its factory setup, including after a firmware update. Builds compiled without a local ROM use the corresponding **BANK 2** presets for unwritten slots.
+
+Copy a preset from any bank to replace an Internal slot. Copying a Custom voice to Internal links the model to that Custom slot, so replacing the Custom slot can change the linked model. Copying Internal to Custom creates an independent copy. Use **Custom** for editing physical-model curves, per-key model tables and Expert Model parameters.
 
 ### Voice and model parameters
 
@@ -152,12 +184,19 @@ The firmware reads Yamaha-size Custom records and earlier FM-1 records with eith
 ## Import Yamaha Custom voices
 
 1. To make a dump on a Yamaha VL70-m, connect its **MIDI OUT** to your computer’s MIDI interface and start capture in a SysEx librarian. On the Yamaha, open **UTIL → DUMPOUT → CUSTOM**, use **VALUE** to choose **ALL** or **C1–C6**, and confirm with **ENTER**. Save the capture as a raw `.syx` file. [Yamaha VL70-m owner’s manual, Dump Out](https://mybreathmymusic.com/wp-content/uploads/2016/05/Yamaha-VL70m-manual-English.pdf#page=103)
-2. Connect the FM-1 to the computer and confirm **USB device** on the **USB** page. Return to **HOME** so you can see the import status.
+2. Connect the FM-1 to the computer and confirm **USB device** on the **USB** page. Check **MIDI Setup** for **Receive SysEx On** and a matching **Device number** or **All**. Return to **HOME** so you can see the import status.
 3. Send the raw VL70-m **Custom** dump to **VL for FM-1**. Each slot needs its matching Common and Element blocks from the same Yamaha device number. Either block order works. The slot number in the dump determines where the voice is saved.
 4. Wait for **Custom saved**. A complete transfer replaces the existing voice in that slot and saves automatically. Send dumps between phrases, since writing to flash can pause audio. A rejected or failed replacement leaves the previous saved voice available.
 5. Use **SEL** or **SELECT** on HOME to reach **Custom**, then turn **PRESET**. Slots persist after power cycling. From a controller, use the Custom bank values in the table above.
 
-The import accepts the VL70-m **Custom** format. The Yamaha’s **CURRENT**, **INTERNL**, and **SYSTEM** dumps and the stock FM-1’s DX7 banks use different formats. Keep the original SysEx files as your backup. The synth uses the saved pan and dry level. The firmware plays saved effect settings for supported profiles and allows live edits to compatible EQ settings and effect sends and returns. A voice saved with dry level zero plays only when an active effect can supply a wet signal. Unmatched effect profiles bypass the affected processor. A program recall restores the settings from the imported dump.
+The import accepts the VL70-m **Custom** format. The Yamaha’s **INTERNL** format has its own transfer procedure below. **CURRENT**, **SYSTEM**, and the stock FM-1’s DX7 banks use different formats. Keep the original SysEx files as your backup. The synth uses the saved pan and dry level. The firmware plays saved effect settings for supported profiles and allows live edits to compatible EQ settings and effect sends and returns. A voice saved with dry level zero plays only when an active effect can supply a wet signal. Unmatched effect profiles bypass the affected processor. A program recall restores the settings from the imported dump.
+
+## Transfer Yamaha Internal voices
+
+1. To capture Yamaha’s native dump, use **UTIL → DUMPOUT → INTERNL** on the VL70-m. Select a slot or **ALL** and capture it as a raw `.syx` file in a MIDI librarian. Use the same underlying preset ROM or load the referenced Custom models on VLFM1 first. [Yamaha VL70-m owner’s manual, Dump Out](https://mybreathmymusic.com/wp-content/uploads/2016/05/Yamaha-VL70m-manual-English.pdf#page=103)
+2. Connect the FM-1 in USB device mode. In **GLO → MIDI Setup**, enable **Receive SysEx** and set the Yamaha device number to match the file or choose **All**.
+3. Send the file to the FM-1 over USB MIDI between performances. Allow at least **150 ms between messages** when sending a bank from a computer. Each valid message saves to its addressed slot. An open editor keeps ownership of its slot. Reselect a slot after transferring it to hear the new settings.
+4. To read a slot, send a [Yamaha native dump request](docs/MIDI.md#internal-bulk-dumps) and save the reply in your librarian. For all 64, request slots 0–63 one at a time. Use the browser librarian’s portable voice export to include the underlying model or to save an Internal voice that references Windlist.
 
 ## MIDI performance controls
 

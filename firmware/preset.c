@@ -1,8 +1,6 @@
-#include "preset.h"
+#include "internal_voice.h"
 
 #include "memory.h"
-
-enum { COMMON_BYTES = FMPM_PATCH_BYTES - FMPM_ELEMENT_BYTES };
 
 _Static_assert(sizeof(struct fmpm_preset_tables) == 1128, "Packed preset table format");
 
@@ -49,6 +47,12 @@ void fmpm_preset_init(struct fmpm_preset *preset, const struct fmpm_preset_table
 int fmpm_preset_load(struct fmpm_preset *preset, const struct fmpm_preset_tables *tables,
                      const uint8_t record[FMPM_PATCH_BYTES])
 {
+    return fmpm_preset_load_parts(preset, tables, record, record + FMPM_PATCH_COMMON_BYTES, NULL);
+}
+
+int fmpm_preset_load_parts(struct fmpm_preset *preset, const struct fmpm_preset_tables *tables,
+                           const uint8_t *common, const uint8_t *element, const uint8_t *controls)
+{
     const struct {
         uint8_t *destination;
         size_t capacity;
@@ -72,9 +76,11 @@ int fmpm_preset_load(struct fmpm_preset *preset, const struct fmpm_preset_tables
     size_t source = 0;
     for (size_t field = 0; field < sizeof(fields) / sizeof(fields[0]); ++field)
         for (size_t index = 0; index < fields[field].count; ++index)
-            fields[field].destination[fields[field].map[index]] = record[source++];
+            fields[field].destination[fields[field].map[index]] = common[source++];
 
-    memcpy(preset->element, record + COMMON_BYTES, sizeof(preset->element));
+    memcpy(preset->element, element, sizeof(preset->element));
+    if (controls)
+        memcpy(preset->element, controls, FMPM_INTERNAL_CONTROLS);
     preset->model_options = 0;
     return 0;
 }

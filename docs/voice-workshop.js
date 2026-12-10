@@ -250,7 +250,7 @@ get("voice-midi-connect").addEventListener("click", () => task(async () => {
 midiIn.addEventListener("change", refresh);
 midiOut.addEventListener("change", refresh);
 
-const fm1Banks = { 0: ["Preset 1", 128], 1: ["Preset 2", 128], 2: ["Custom", 6], 3: ["Bank 3", 37] };
+const fm1Banks = { 0: ["Preset 1", 128], 1: ["Preset 2", 128], 2: ["Custom", 6], 3: ["Bank 3", 37], 4: ["Internal", 64] };
 midiBank.addEventListener("change", () => {
   midiProgram.max = fm1Banks[midiBank.value][1];
   midiProgram.value = 1;
