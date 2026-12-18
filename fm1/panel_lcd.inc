@@ -11,10 +11,69 @@ static void fmpm_lcd_right(int y, const felucca_font_t *font, const char *text)
     cv_text(227 - text_w(font, text), y, font, text, FMPM_LCD_INK);
 }
 
-static void fmpm_lcd_setting(int y, const char *label, const char *value)
+enum { LCD_TEXT_WIDTH = 214, LCD_SETTING_TOP = 34, LCD_SETTING_STEP = 20 };
+
+static void fmpm_lcd_pair(int y, const char *label, const char *value)
 {
-    cv_text(13, y, &FONT_S, label, FMPM_LCD_INK);
-    fmpm_lcd_right(y, &FONT_B, value);
+    const felucca_font_t *font = &FONT_M;
+    if (text_w(font, label) + (value ? 6 + text_w(font, value) : 0) > LCD_TEXT_WIDTH)
+        font = &FONT_B;
+    cv_text(13, y + (FONT_M.h - font->h) / 2, font, label, FMPM_LCD_INK);
+    if (value)
+        fmpm_lcd_right(y + (FONT_M.h - font->h) / 2, font, value);
+}
+
+static void fmpm_lcd_wrap(int y, const char *text)
+{
+    if (text_w(&FONT_M, text) <= LCD_TEXT_WIDTH) {
+        cv_text(13, y, &FONT_M, text, FMPM_LCD_INK);
+        return;
+    }
+    char line[40];
+    int width = 0;
+    unsigned count = 0, space = 0;
+    while (text[count] && count + 1 < sizeof line) {
+        char letter[2] = {text[count], '\0'};
+        if (text[count] == ' ')
+            space = count;
+        width += text_w(&FONT_M, letter);
+        if (width > LCD_TEXT_WIDTH)
+            break;
+        line[count] = text[count];
+        ++count;
+    }
+    unsigned end = space ? space : count;
+    line[end] = '\0';
+    cv_text(13, y, &FONT_M, line, FMPM_LCD_INK);
+    fmpm_lcd_pair(y + LCD_SETTING_STEP, text + end + (space != 0), NULL);
+}
+
+static void fmpm_lcd_setting_highlight(int top)
+{
+    cv_rect(8, LCD_SETTING_TOP + LCD_SETTING_STEP * fmpm_ui.wind_field - top, 224,
+            LCD_SETTING_STEP, FMPM_LCD_UNLIT);
+}
+
+static void fmpm_draw_system_tuning(int top)
+{
+    const struct fmpm_controller_setup *ctl = &fmpm_ui.controller;
+    char value[11];
+    int tune = ctl->master_tuning;
+    unsigned magnitude = (unsigned)(tune < 0 ? -tune : tune);
+    fmpm_lcd_setting_highlight(top);
+    value[0] = tune < 0 ? '-' : '+';
+    char *end = value + 1 + fmpm_number(value + 1, magnitude / 10);
+    *end++ = '.';
+    *end++ = (char)('0' + magnitude % 10);
+    *end++ = 'c';
+    *end = '\0';
+    fmpm_lcd_pair(LCD_SETTING_TOP - top, "Master tune", value);
+    int shift = ctl->system_transpose;
+    value[0] = shift < 0 ? '-' : '+';
+    fmpm_number(value + 1, (unsigned)(shift < 0 ? -shift : shift));
+    fmpm_lcd_pair(LCD_SETTING_TOP + LCD_SETTING_STEP - top, "Transpose", value);
+    fmpm_number(value, ctl->master_volume);
+    fmpm_lcd_pair(LCD_SETTING_TOP + 2 * LCD_SETTING_STEP - top, "MIDI volume", value);
 }
 
 static void fmpm_draw_wind_settings(int top)
@@ -23,23 +82,23 @@ static void fmpm_draw_wind_settings(int top)
         [FMPM_BREATH_CC2] = "CC 2", [FMPM_BREATH_CC11] = "CC 11", [FMPM_BREATH_YAMAHA] = "Yamaha",
     };
     char value[5];
-    cv_rect(8, 48 + 17 * fmpm_ui.wind_field - top, 224, 17, FMPM_LCD_UNLIT);
+    fmpm_lcd_setting_highlight(top);
     fmpm_number(value, fmpm_ui.channel + 1);
-    fmpm_lcd_setting(48 - top, "MIDI channel", fmpm_ui.channel == FMPM_MIDI_ALL ? "All" :
+    fmpm_lcd_pair(LCD_SETTING_TOP - top, "MIDI channel", fmpm_ui.channel == FMPM_MIDI_ALL ? "All" :
                      fmpm_ui.channel == FMPM_MIDI_OFF ? "Off" : value);
-    fmpm_lcd_setting(65 - top, "Breath input", breath_inputs[fmpm_ui.breath_input]);
+    fmpm_lcd_pair(LCD_SETTING_TOP + LCD_SETTING_STEP - top, "Breath in", breath_inputs[fmpm_ui.breath_input]);
     int curve = fmpm_ui.breath_curve;
     value[0] = curve < 0 ? '-' : '+';
     fmpm_number(value + 1, (unsigned)(curve < 0 ? -curve : curve));
-    fmpm_lcd_setting(82 - top, "Breath curve", value);
-    fmpm_lcd_setting(99 - top, "WX lip", fmpm_ui.wx_expand ? "Expand" : "Normal");
+    fmpm_lcd_pair(LCD_SETTING_TOP + 2 * LCD_SETTING_STEP - top, "Breath curve", value);
+    fmpm_lcd_pair(LCD_SETTING_TOP + 3 * LCD_SETTING_STEP - top, "WX lip", fmpm_ui.wx_expand ? "Expand" : "Normal");
 }
 
 static void fmpm_draw_controller_settings(int top)
 {
     const struct fmpm_controller_field *fields = fmpm_controller_fields[fmpm_ui.page - FMPM_BREATH_SETUP];
-    unsigned count = fmpm_ui.page == FMPM_MIDI_THRU ? 2 : 4;
-    cv_rect(8, 48 + 17 * fmpm_ui.wind_field - top, 224, 17, FMPM_LCD_UNLIT);
+    unsigned count = fmpm_ui.page >= FMPM_MIDI_THRU ? 2 : 4;
+    fmpm_lcd_setting_highlight(top);
     for (unsigned row = 0; row < count; ++row) {
         const struct fmpm_controller_field *field = &fields[row];
         unsigned setting = *fmpm_controller_value(field);
@@ -48,19 +107,16 @@ static void fmpm_draw_controller_settings(int top)
         if (field->choices)
             value = field->choices[setting];
         else if (field->maximum == FMPM_MIDI_ALL && setting == FMPM_MIDI_ALL)
-            value = fmpm_ui.page == FMPM_MIDI_THRU ? "Thru" : "All";
+            value = fmpm_ui.page == FMPM_MIDI_THRU ? "Thru" : fmpm_ui.page == FMPM_MODULE ? "Off" : "All";
         else
             fmpm_number(number, setting + (field->maximum == FMPM_MIDI_ALL));
-        fmpm_lcd_setting(48 + 17 * row - top, field->label, value);
+        fmpm_lcd_pair(LCD_SETTING_TOP + LCD_SETTING_STEP * (int)row - top, field->label, value);
     }
 }
 
 static void fmpm_lcd_device_name(const char *name, int top)
 {
-    const felucca_font_t *font = &FONT_M;
-    if (text_w(font, name) > 214)
-        font = text_w(&FONT_S, name) <= 214 ? &FONT_S : &FONT_XS;
-    cv_text(13, 52 - top, font, name, FMPM_LCD_INK);
+    fmpm_lcd_wrap(48 - top, name);
 }
 
 static const char *fmpm_editor_effect_type_name(unsigned value, unsigned variant)
@@ -200,6 +256,12 @@ static const char *fmpm_editor_choice(const struct fmpm_editor_parameter *field,
     unsigned address = field->address;
     if (field->format == EDIT_MODEL_OPTION)
         return value ? "On" : "Off";
+#if FMPM_FACTORY_STEREO_DELAY && FMPM_CUSTOM_EFFECTS
+    if (field->format == EDIT_CROSS && address == 50 && (unsigned)value <= 2) {
+        static const char *const input[] = {"Left", "Right", "Left + right"};
+        return input[value];
+    }
+#endif
     switch (field->group) {
     case EDIT_VOICE:
         if (address == 0x0e && field->format == EDIT_CENTERED_PART)
@@ -258,54 +320,59 @@ static const char *fmpm_editor_choice(const struct fmpm_editor_parameter *field,
     return NULL;
 }
 
-static void fmpm_draw_curve_editor(int top)
+static void fmpm_draw_curve_editor(int top, unsigned rows)
 {
     struct fmpm_curve_edit view = {0};
     fmpm_editor_curve(0, 0, &view);
     fmpm_lcd_device_name(fmpm_curve_names[fmpm_editor.curve], top);
     char value[8], lane[] = "Lane 1";
     lane[5] += fmpm_editor.curve_lane;
-    fmpm_editor_lcd_number(value, view.value);
-    cv_text(13, 87 - top, &FONT_M, value, FMPM_LCD_INK);
+    unsigned length = fmpm_editor_lcd_number(value, view.value);
+    if (view.lanes == 1 || length <= 5)
+        fmpm_draw_lcd_large(value, 68, top, rows);
+    else
+        fmpm_lcd_pair(86 - top, value, NULL);
     if (view.lanes > 1)
-        fmpm_lcd_right(94 - top, &FONT_S, lane);
+        fmpm_lcd_right(90 - top, &FONT_M, lane);
 }
 
 #if FMPM_FACTORY_REVERB || FMPM_FACTORY_EQ
 static void fmpm_draw_fx_profile(int top)
 {
     static const uint8_t offsets[] = {0, 20, 41, 80};
+    static const char *const labels[] = {"Rev", "Cho", "Var", "Dist"};
     for (unsigned i = 0; i < sizeof(offsets); ++i) {
         char value[32];
         unsigned offset = offsets[i];
         fmpm_editor_lcd_effect(value, offset, *fmpm_editor_effect(offset));
-        fmpm_lcd_setting(47 + 17 * (int)i - top, fmpm_editor_groups[EDIT_REVERB + i], value);
+        fmpm_lcd_pair(LCD_SETTING_TOP + LCD_SETTING_STEP * (int)i - top, labels[i], value);
     }
 }
 #endif
 
-static void fmpm_draw_voice_editor(int top, unsigned rows)
+static void fmpm_draw_voice_editor(int top, unsigned rows, int title_y)
 {
     bool internal = fmpm_editor.dest_bank == FMPM_INTERNAL_BANK;
     char slot[5];
     slot[0] = internal ? 'I' : 'C';
     fmpm_number(slot + 1, fmpm_editor.slot + 1);
-    fmpm_lcd_right(13 - top, &FONT_M, slot);
+    fmpm_lcd_right(title_y - top, &FONT_M, slot);
     if (fmpm_editor.phase == VOICE_EDITOR_DESTINATION) {
         fmpm_draw_lcd_name(fmpm_editor.name, top, rows);
-        const char *status = fmpm_editor.import_busy ? "Slot busy with USB import" :
+        const char *status = fmpm_editor.import_busy ? "USB import busy" :
             fmpm_editor.save_result == FMPM_SAVE_FAILED ? "Voice unavailable" :
             fmpm_editor.replace_confirmed ? "Confirm replacement" :
-            internal ? "Internal slot" : fmpm_custom_slots[fmpm_editor.slot] ? "Occupied slot" : "Empty slot";
-        cv_text(13, 98 - top, &FONT_B, status, FMPM_LCD_INK);
+            internal ? "Internal slot" : fmpm_custom_slots[fmpm_editor.slot] ? "Occupied slot" :
+            fmpm_voice.performance.factory_custom ? "Factory slot" : "Empty slot";
+        fmpm_lcd_pair(94 - top, status, NULL);
     } else if (fmpm_editor.phase == VOICE_EDITOR_MENU) {
         fmpm_lcd_device_name(fmpm_editor_groups[fmpm_editor.group], top);
     } else if (fmpm_editor.phase == VOICE_EDITOR_EXIT) {
         fmpm_lcd_device_name(fmpm_editor.discard_selected ? "Discard changes" : "Keep editing", top);
-        cv_text(13, 94 - top, &FONT_B, "Unsaved voice changes", FMPM_LCD_INK);
+        fmpm_lcd_pair(91 - top, "Unsaved changes", NULL);
     } else if (fmpm_editor.phase == VOICE_EDITOR_FIELDS) {
         if (fmpm_editor.group == EDIT_CURVES) {
-            fmpm_draw_curve_editor(top);
+            fmpm_draw_curve_editor(top, rows);
             return;
         }
 #if FMPM_FACTORY_REVERB || FMPM_FACTORY_EQ
@@ -315,10 +382,11 @@ static void fmpm_draw_voice_editor(int top, unsigned rows)
         }
 #endif
         const struct fmpm_editor_parameter *parameter = &fmpm_editor_parameters[fmpm_editor.field];
-        fmpm_lcd_device_name(parameter->name, top);
+        fmpm_lcd_wrap(44 - top, parameter->name);
         const uint8_t *raw = fmpm_editor_value(parameter);
         if (raw) {
             char value[32];
+            bool numeric = false;
             if (parameter->format == EDIT_EFFECT_INFO || parameter->format == EDIT_EFFECT_ROUTE) {
                 fmpm_editor_lcd_effect(value, parameter->address, *raw);
             } else if (parameter->format == EDIT_NAME) {
@@ -330,23 +398,31 @@ static void fmpm_draw_voice_editor(int top, unsigned rows)
                 value[position] = '\0';
                 int x = 13 + text_w(&FONT_M, value);
                 value[position] = character;
-                cv_rect(x, 100 - top, 11, 1, FMPM_LCD_INK);
+                cv_rect(x, 111 - top, 11, 1, FMPM_LCD_INK);
+#if FMPM_FACTORY_COMPRESSOR && FMPM_CUSTOM_EFFECTS
+            } else if (parameter->format == EDIT_COMPRESSOR && *raw >= parameter->minimum &&
+                       *raw <= parameter->maximum && (parameter->address == 44 || parameter->address == 48)) {
+                static const uint8_t attack_ms[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 23, 26, 30, 35, 40};
+                char label[12];
+                bool attack = parameter->address == 44;
+                unsigned length = fmpm_editor_lcd_number(label, attack ? attack_ms[*raw] : (int)*raw - 127);
+                memcpy(label + length, attack ? " ms" : " dB", 4);
+                fmpm_editor_lcd_value(value, label, *raw, -1);
+#endif
             } else {
                 char note[5];
                 int number = fmpm_editor_number(parameter, raw);
-                fmpm_editor_lcd_value(value, fmpm_editor_choice(parameter, number, note), number, -1);
+                const char *label = fmpm_editor_choice(parameter, number, note);
+                fmpm_editor_lcd_value(value, label, number, -1);
+                numeric = label == NULL;
             }
-            const felucca_font_t *font = text_w(&FONT_M, value) <= 214 ? &FONT_M : &FONT_S;
-            cv_text(13, 77 - top, font, value, FMPM_LCD_INK);
+            if (numeric)
+                fmpm_draw_lcd_large(value, 68, top, rows);
+            else if (text_w(&FONT_M, value) > LCD_TEXT_WIDTH && text_w(&FONT_M, parameter->name) <= LCD_TEXT_WIDTH)
+                fmpm_lcd_wrap(73 - top, value);
+            else
+                fmpm_lcd_pair(86 - top, value, NULL);
         }
-        if (fmpm_editor.preview_failed)
-            fmpm_lcd_right(102 - top, &FONT_S, "Audition failed");
-        else if (fmpm_editor.save_result == FMPM_SAVE_FAILED)
-            fmpm_lcd_right(102 - top, &FONT_S, "Save failed");
-        else if (fmpm_editor.changed)
-            fmpm_lcd_right(102 - top, &FONT_S, "Edited");
-        else if (fmpm_editor.save_result == FMPM_SAVE_OK)
-            fmpm_lcd_right(102 - top, &FONT_S, "Saved");
     } else {
         cv_text(13, 55 - top, &FONT_M, fmpm_editor.phase == VOICE_EDITOR_SAVING ? "Saving voice" : "Loading voice",
                 FMPM_LCD_INK);
@@ -361,7 +437,7 @@ static void fmpm_draw_pairing(int top)
     else
         btdev_found(btdev_pick(), name, NULL);
     fmpm_lcd_device_name(name[0] ? name : "Looking for devices", top);
-    cv_text(13, 87 - top, &FONT_B, btdev_word(fmpm_ui.pair_event), FMPM_LCD_INK);
+    fmpm_lcd_pair(92 - top, btdev_word(fmpm_ui.pair_event), NULL);
 }
 
 #if FM1B_BT_AUDIO
@@ -378,7 +454,7 @@ static void fmpm_draw_bluetooth_audio(int top)
         line = "FM-1 output";
     fmpm_lcd_device_name(fmpm_bt.name[0] ? fmpm_bt.name : line, top);
     if (fmpm_bt.name[0])
-        cv_text(13, 87 - top, &FONT_B, line, FMPM_LCD_INK);
+        fmpm_lcd_pair(92 - top, line, NULL);
 }
 #endif
 
@@ -392,9 +468,11 @@ static void fmpm_draw_patch_strip(const struct fmpm_panel_view *view, int top, u
 {
     static const char *const titles[] = {
         [FMPM_BREATH_SETUP] = "BREATH", [FMPM_TOUCH_SETUP] = "TOUCH EG",
-        [FMPM_MIDI_SETUP] = "MIDI SETUP", [FMPM_MIDI_THRU] = "MIDI THRU",
+        [FMPM_MIDI_SETUP] = "MIDI SETUP", [FMPM_MIDI_THRU] = "MIDI THRU", [FMPM_TUNING] = "SYSTEM TUNING",
+        [FMPM_MODULE] = "SOUND MODULE",
         [FMPM_WIND] = "WIND", [FMPM_PAIR] = "BLUETOOTH MIDI", [FMPM_VOICE_EDITOR] = "VOICE EDIT",
         [FMPM_GLOBAL] = "GLOBAL", [FMPM_USB] = "USB", [FMPM_DIAGNOSTICS] = "DIAGNOSTICS",
+        [FMPM_INITIALIZE] = "INITIALIZE", [FMPM_DUMP_OUT] = "DUMP OUT",
 #if FMPM_DEMO_PLAYBACK
         [FMPM_DEMOS] = "DEMO SONGS",
 #endif
@@ -415,8 +493,15 @@ static void fmpm_draw_patch_strip(const struct fmpm_panel_view *view, int top, u
             else if (fmpm_editor.group >= EDIT_REVERB)
                 title = "EFFECTS";
         }
-        cv_text(13, 13 - top, &FONT_M, title, FMPM_LCD_INK);
-        cv_rect(13, 42 - top, 214, 1, FMPM_LCD_RULE);
+        bool list = fmpm_ui.page == FMPM_WIND ||
+            (fmpm_ui.page >= FMPM_BREATH_SETUP && fmpm_ui.page <= FMPM_TUNING);
+#if FMPM_FACTORY_REVERB || FMPM_FACTORY_EQ
+        list |= fmpm_ui.page == FMPM_VOICE_EDITOR && fmpm_editor.phase == VOICE_EDITOR_FIELDS &&
+            fmpm_editor.group == EDIT_FX_PROFILE;
+#endif
+        int title_y = list ? 6 : 13;
+        cv_text(13, title_y - top, &FONT_M, title, FMPM_LCD_INK);
+        cv_rect(13, (list ? 31 : 42) - top, 214, 1, FMPM_LCD_RULE);
         cv_rect(13, 119 - top, 214, 1, FMPM_LCD_RULE);
         if (view->failed) {
             cv_text(13, 52 - top, &FONT_M, "SYNTH ERROR", FMPM_LCD_INK);
@@ -429,7 +514,32 @@ static void fmpm_draw_patch_strip(const struct fmpm_panel_view *view, int top, u
             case FMPM_TOUCH_SETUP:
             case FMPM_MIDI_SETUP:
             case FMPM_MIDI_THRU:
+            case FMPM_MODULE:
                 fmpm_draw_controller_settings(top);
+                break;
+            case FMPM_INITIALIZE: {
+                static const char *const names[] = {"System Initialize", "Factory Set"};
+                unsigned selection = fmpm_ui.wind_field;
+                if (fmpm_ui.initialize_confirm) {
+                    fmpm_lcd_pair(47 - top, names[selection], NULL);
+                    fmpm_lcd_wrap(73 - top, selection ? "Replace Custom and Internal?" : "Reset system settings?");
+                } else {
+                    cv_rect(8, 46 + 27 * selection - top, 224, 27, FMPM_LCD_UNLIT);
+                    fmpm_lcd_pair(46 - top, names[0], NULL);
+                    fmpm_lcd_pair(73 - top, names[1], NULL);
+                }
+                break;
+            }
+            case FMPM_DUMP_OUT: {
+                static const char *const names[] = {"System", "Current", "Custom bank", "Internal bank"};
+                fmpm_lcd_device_name(names[fmpm_ui.wind_field], top);
+                char interval[4];
+                fmpm_number(interval, fmpm_dump_intervals[fmpm_ui.controller.dump_interval]);
+                fmpm_lcd_pair(89 - top, "Interval (ms)", interval);
+                break;
+            }
+            case FMPM_TUNING:
+                fmpm_draw_system_tuning(top);
                 break;
             case FMPM_GLOBAL:
                 fmpm_lcd_device_name(fmpm_global_pages[fmpm_ui.global_item].name, top);
@@ -439,12 +549,11 @@ static void fmpm_draw_patch_strip(const struct fmpm_panel_view *view, int top, u
                 break;
             case FMPM_DIAGNOSTICS:
                 break;
-                break;
             case FMPM_PAIR:
                 fmpm_draw_pairing(top);
                 break;
             case FMPM_VOICE_EDITOR:
-                fmpm_draw_voice_editor(top, rows);
+                fmpm_draw_voice_editor(top, rows, title_y);
                 break;
 #if FMPM_DEMO_PLAYBACK
             case FMPM_DEMOS: {
@@ -456,8 +565,7 @@ static void fmpm_draw_patch_strip(const struct fmpm_panel_view *view, int top, u
                 number[4] += DEMO_COUNT % 10u;
                 fmpm_lcd_right(13 - top, &FONT_M, number);
                 fmpm_draw_lcd_name(demo_songs[fmpm_ui.demo_index].name, top, rows);
-                cv_text(13, 97 - top, &FONT_S, view->demo_playing ? "PLAY Stop" : "PLAY Start", FMPM_LCD_INK);
-                fmpm_lcd_right(97 - top, &FONT_S, "SELECT Song");
+                fmpm_lcd_pair(94 - top, view->demo_playing ? "PLAY Stop" : "PLAY Start", "SELECT");
                 break;
             }
 #endif
@@ -527,8 +635,9 @@ static void fmpm_update_lcd_meter(unsigned before, unsigned after)
     cv_blit(13u + left, 155u);
 }
 
-static void fmpm_draw_lcd_input(int y, const felucca_font_t *font, const char *port, const char *octave)
+static void fmpm_draw_lcd_input(int y, const char *port, const char *octave)
 {
+    const felucca_font_t *font = &FONT_M;
     int x = cv_text(13, y, font, "MIDI", FMPM_LCD_INK);
     cv_text(x + 8, y, font, port, FMPM_LCD_INK);
     x = 227 - text_w(font, octave);
@@ -542,9 +651,9 @@ static void fmpm_draw_diagnostics(int top)
     unsigned length = fmpm_number(value, fmpm_ui.audio_cpu > 999 ? 999 : fmpm_ui.audio_cpu);
     value[length] = '%';
     value[length + 1] = '\0';
-    fmpm_lcd_setting(54 - top, "CPU load", value);
+    fmpm_lcd_pair(54 - top, "CPU load", value);
     fmpm_number(value, fmpm_ui.audio_xruns > 999 ? 999 : fmpm_ui.audio_xruns);
-    fmpm_lcd_setting(77 - top, "Underruns", fmpm_ui.audio_xruns > 999 ? "999+" : value);
+    fmpm_lcd_pair(77 - top, "Underruns", fmpm_ui.audio_xruns > 999 ? "999+" : value);
 }
 
 static void fmpm_draw_status_strip(const struct fmpm_panel_view *view, bool activity, int top, unsigned rows)
@@ -563,102 +672,111 @@ static void fmpm_draw_status_strip(const struct fmpm_panel_view *view, bool acti
         case FMPM_BREATH_SETUP:
         case FMPM_TOUCH_SETUP:
         case FMPM_MIDI_SETUP:
-        case FMPM_MIDI_THRU: {
-            static const char *const save_status[] = {"SAVE Store setup", "Setup saved", "Save failed"};
+        case FMPM_MIDI_THRU:
+        case FMPM_MODULE:
+        case FMPM_TUNING: {
+            static const char *const save_status[] = {"SAVE Store", "Setup saved", "Save failed"};
             cv_rect(13, 49 - top, 214, 1, FMPM_LCD_RULE);
-            cv_text(13, 56 - top, &FONT_S, "SELECT Field", FMPM_LCD_INK);
-            fmpm_lcd_right(56 - top, &FONT_S, "K1 Value");
-            cv_text(13, 78 - top, &FONT_S, "GLO Menu", FMPM_LCD_INK);
-            fmpm_lcd_right(78 - top, &FONT_S, save_status[fmpm_ui.save_result]);
-            fmpm_draw_lcd_input(101 - top, &FONT_S, port, octave);
+            fmpm_lcd_pair(52 - top, "SELECT Row", "K1 Edit");
+            fmpm_lcd_pair(75 - top, "GLO Back", save_status[fmpm_ui.save_result]);
+            fmpm_draw_lcd_input(98 - top, port, octave);
             break;
         }
+        case FMPM_INITIALIZE:
+            fmpm_lcd_pair(52 - top, fmpm_ui.initialize_confirm ? "GLO No" : "SELECT",
+                          fmpm_ui.initialize_confirm ? "SEL Confirm" : "SEL Choose");
+            if (!fmpm_ui.initialize_confirm && fmpm_ui.save_result != FMPM_SAVE_READY)
+                fmpm_lcd_pair(75 - top, fmpm_ui.save_result == FMPM_SAVE_OK ? "Reset complete" : "Reset incomplete", NULL);
+            break;
+        case FMPM_DUMP_OUT:
+            if (fmpm_panel_dump.scope) {
+                fmpm_lcd_pair(52 - top, "Sending USB SysEx", NULL);
+            } else {
+                fmpm_lcd_pair(52 - top, "SELECT", "SEL Send");
+                if (fmpm_ui.save_result != FMPM_SAVE_READY)
+                    fmpm_lcd_pair(75 - top, fmpm_ui.save_result == FMPM_SAVE_OK ? "Transfer complete" : "Transfer incomplete", NULL);
+            }
+            break;
         case FMPM_GLOBAL:
-            cv_text(13, 56 - top, &FONT_S, "SELECT Page", FMPM_LCD_INK);
-            fmpm_lcd_right(56 - top, &FONT_S, "SEL Open");
+            fmpm_lcd_pair(52 - top, "SELECT", "SEL Open");
             break;
         case FMPM_USB:
-            cv_text(13, 56 - top, &FONT_S, "SEL Switch USB mode", FMPM_LCD_INK);
-            fmpm_lcd_right(78 - top, &FONT_S, "GLO Menu");
+            fmpm_lcd_pair(52 - top, "SEL Change mode", NULL);
+            fmpm_lcd_pair(75 - top, "GLO Back", NULL);
             break;
         case FMPM_DIAGNOSTICS:
             fmpm_draw_diagnostics(top);
-            fmpm_draw_lcd_input(101 - top, &FONT_S, port, octave);
+            fmpm_draw_lcd_input(98 - top, port, octave);
             break;
         case FMPM_PAIR:
             cv_rect(13, 49 - top, 214, 1, FMPM_LCD_RULE);
-            if (btdev_busy()) {
-                cv_text(13, 56 - top, &FONT_S, "SEL Disconnect", FMPM_LCD_INK);
-            } else {
-                cv_text(13, 56 - top, &FONT_S, "SELECT Device", FMPM_LCD_INK);
-                fmpm_lcd_right(56 - top, &FONT_S, "SEL Connect");
-            }
-            fmpm_draw_lcd_input(85 - top, &FONT_M, port, octave);
+            if (btdev_busy())
+                fmpm_lcd_pair(52 - top, "SEL Disconnect", NULL);
+            else
+                fmpm_lcd_pair(52 - top, "SELECT", "SEL Connect");
+            fmpm_draw_lcd_input(85 - top, port, octave);
             break;
         case FMPM_VOICE_EDITOR:
             cv_rect(13, 49 - top, 214, 1, FMPM_LCD_RULE);
             if (fmpm_editor.phase == VOICE_EDITOR_DESTINATION) {
                 if (fmpm_editor.copy) {
-                    cv_text(13, 56 - top, &FONT_S, "SELECT Bank", FMPM_LCD_INK);
-                    cv_text(13, 78 - top, &FONT_S, "PRESET Slot", FMPM_LCD_INK);
-                    fmpm_lcd_right(56 - top, &FONT_S, "SEL / SAVE Copy");
+                    fmpm_lcd_pair(52 - top, "SELECT Bank", NULL);
+                    fmpm_lcd_pair(75 - top, "PRESET Slot", "SEL Copy");
                 } else {
-                    fmpm_lcd_right(56 - top, &FONT_S, "SEL Retry");
+                    fmpm_lcd_pair(52 - top, "SEL Retry", NULL);
                 }
-                fmpm_lcd_right(78 - top, &FONT_S, "HOME Cancel");
+                fmpm_lcd_pair(98 - top, "HOME Cancel", NULL);
             } else if (fmpm_editor.phase == VOICE_EDITOR_MENU || fmpm_editor.phase == VOICE_EDITOR_EXIT) {
                 bool exit = fmpm_editor.phase == VOICE_EDITOR_EXIT;
-                cv_text(13, 56 - top, &FONT_S, exit ? "SELECT Choice" : "SELECT Group", FMPM_LCD_INK);
-                fmpm_lcd_right(56 - top, &FONT_S, exit ? "SEL Confirm" : "SEL Open");
+                fmpm_lcd_pair(52 - top, "SELECT", exit ? "SEL Confirm" : "SEL Open");
                 if (fmpm_editor.changed)
-                    fmpm_lcd_right(78 - top, &FONT_S, exit ? "SAVE Store and exit" : "SAVE Store");
+                    fmpm_lcd_pair(75 - top, exit ? "SAVE and exit" : "SAVE Store", NULL);
             } else if (fmpm_editor.phase == VOICE_EDITOR_FIELDS) {
                 if (fmpm_editor.group == EDIT_CURVES) {
                     struct fmpm_curve_edit view = {0};
                     fmpm_editor_curve(0, 0, &view);
-                    char point[] = "K2 Point 00", key[] = "K3 Key 000";
-                    point[9] += fmpm_editor.curve_point / 10;
-                    point[10] += fmpm_editor.curve_point % 10;
+                    char point[] = "K2 Pt 00", key[] = "K3 Key 000";
+                    point[6] += fmpm_editor.curve_point / 10;
+                    point[7] += fmpm_editor.curve_point % 10;
                     fmpm_number(key + 7, view.key);
-                    cv_text(13, 56 - top, &FONT_S, "SELECT Curve", FMPM_LCD_INK);
-                    fmpm_lcd_right(56 - top, &FONT_S, "K1 Value");
-                    cv_text(13, 78 - top, &FONT_S, fmpm_editor.curve_point ? point : "K2 Base", FMPM_LCD_INK);
-                    if (fmpm_editor.curve_point)
-                        fmpm_lcd_right(78 - top, &FONT_S, key);
-                    if (view.lanes > 1)
-                        cv_text(13, 100 - top, &FONT_S, "K4 Lane", FMPM_LCD_INK);
-                    fmpm_lcd_right(100 - top, &FONT_S, "SAVE Store");
+                    fmpm_lcd_pair(52 - top, "SELECT", "K1 Value");
+                    fmpm_lcd_pair(75 - top, fmpm_editor.curve_point ? point : "K2 Base",
+                                  fmpm_editor.curve_point ? key : NULL);
+                    fmpm_lcd_pair(98 - top, view.lanes > 1 ? "K4 Lane" : "", "SAVE Store");
                     break;
                 }
 #if FMPM_FACTORY_REVERB || FMPM_FACTORY_EQ
                 if (fmpm_editor.group == EDIT_FX_PROFILE) {
                     char number[8];
                     fmpm_editor_lcd_number(number, fmpm_editor.effect_profile);
-                    cv_text(13, 56 - top, &FONT_S, "K1 Choose effects", FMPM_LCD_INK);
-                    fmpm_lcd_right(56 - top, &FONT_S, fmpm_editor.effect_profile ? number : "Voice settings");
-                    fmpm_lcd_right(78 - top, &FONT_S, "SAVE Store");
-                    cv_text(13, 78 - top, &FONT_S, "FX Menu", FMPM_LCD_INK);
+                    fmpm_lcd_pair(52 - top, "K1 Setup", fmpm_editor.effect_profile ? number : "Voice");
+                    fmpm_lcd_pair(75 - top, "FX Menu", "SAVE Store");
                     break;
                 }
 #endif
-                cv_text(13, 56 - top, &FONT_S, "SELECT Parameter", FMPM_LCD_INK);
                 const struct fmpm_editor_parameter *parameter = &fmpm_editor_parameters[fmpm_editor.field];
                 const bool read_only =
 #if !(FMPM_FACTORY_REVERB || FMPM_FACTORY_EQ)
                     parameter->format == EDIT_EFFECT_INFO ||
 #endif
                     (parameter->format == EDIT_EFFECT_ROUTE && !fmpm_editor_route_editable(parameter));
-                fmpm_lcd_right(56 - top, &FONT_S, read_only ? "Saved setting" : "K1 Value");
-                cv_text(13, 78 - top, &FONT_S, fmpm_editor.group >= EDIT_REVERB ? "FX Menu" : "EDIT Menu", FMPM_LCD_INK);
-                fmpm_lcd_right(78 - top, &FONT_S, "SAVE Store");
+                fmpm_lcd_pair(52 - top, read_only ? "SELECT" : "SELECT Field", read_only ? "Read only" : "K1 Edit");
+                fmpm_lcd_pair(75 - top, fmpm_editor.group >= EDIT_REVERB ? "FX Menu" : "EDIT Menu", "SAVE");
+                const char *status = fmpm_editor.preview_failed ? "Audition failed" :
+                    fmpm_editor.save_result == FMPM_SAVE_FAILED ? "Save failed" :
+                    fmpm_editor.changed ? "Edited" : fmpm_editor.save_result == FMPM_SAVE_OK ? "Saved" : NULL;
+                char key[] = "K2 Key 000";
+                const char *control = "HOME Exit";
                 if (parameter->format == EDIT_NAME)
-                    cv_text(13, 100 - top, &FONT_S, "K2 Character", FMPM_LCD_INK);
+                    control = "K2 Char";
                 else if (parameter->format == EDIT_KEY_PITCH || parameter->format == EDIT_KEY_SENSITIVITY) {
-                    char key[] = "K2 Key 000";
                     fmpm_number(key + 7, fmpm_editor.key);
-                    cv_text(13, 100 - top, &FONT_S, key, FMPM_LCD_INK);
-                } else
-                    cv_text(13, 100 - top, &FONT_S, "HOME Exit", FMPM_LCD_INK);
+                    control = key;
+                }
+                if (fmpm_editor.preview_failed || fmpm_editor.save_result == FMPM_SAVE_FAILED)
+                    fmpm_lcd_pair(98 - top, status, NULL);
+                else
+                    fmpm_lcd_pair(98 - top, control, status);
             }
             break;
 #if FM1B_BT_AUDIO
@@ -667,21 +785,20 @@ static void fmpm_draw_status_strip(const struct fmpm_panel_view *view, bool acti
                                                  "Disconnect", "Switch output"};
             cv_rect(13, 49 - top, 214, 1, FMPM_LCD_RULE);
             cv_text(13, 53 - top, &FONT_M, actions[fmpm_bt.field], FMPM_LCD_INK);
-            cv_text(13, 81 - top, &FONT_S, "SELECT Action", FMPM_LCD_INK);
-            fmpm_lcd_right(81 - top, &FONT_S, fmpm_bt.field == AUDIO_DEVICE ? "K1 Device" : "SEL Run");
-            fmpm_draw_lcd_input(103 - top, &FONT_S, port, octave);
+            fmpm_lcd_pair(76 - top, "SELECT", fmpm_bt.field == AUDIO_DEVICE ? "K1 Device" : "SEL Run");
+            fmpm_draw_lcd_input(99 - top, port, octave);
             break;
         }
 #endif
 #if FMPM_DEMO_PLAYBACK
         case FMPM_DEMOS:
             cv_rect(13, 61 - top, 214, 1, FMPM_LCD_RULE);
-            fmpm_draw_lcd_input(85 - top, &FONT_M, port, octave);
+            fmpm_draw_lcd_input(85 - top, port, octave);
             break;
 #endif
         case FMPM_HOME:
             fmpm_draw_home_status(top);
-            fmpm_draw_lcd_input(85 - top, &FONT_M, port, octave);
+            fmpm_draw_lcd_input(85 - top, port, octave);
             break;
         }
     }

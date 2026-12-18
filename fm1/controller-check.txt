@@ -93,10 +93,10 @@ expect breath_curve 0
 expect breath_mode 0
 expect wx_expand 1
 
-# The controller pages are the last four entries in GLO and wrap from Wind.
+# The controller pages are reached by wrapping from Wind past the utility entries.
 tap GLO
 tap GLO
-turn SELECT -4
+turn SELECT -8
 tap SEL
 turn K1 1
 wait 30
@@ -137,7 +137,7 @@ expect wx_expand 1
 # Thru keeps the originating channel, blocks only note events, and never echoes to its input.
 tap GLO
 tap GLO
-turn SELECT -1
+turn SELECT -5
 tap SEL
 turn K1 1
 turn SELECT 1
@@ -164,7 +164,7 @@ expect engine_failed 0
 
 # In XG mode a recognized VL-XG voice recall also moves the Note Filter.
 tap GLO
-turn SELECT -2
+turn SELECT -6
 tap SEL
 turn SELECT 2
 turn K1 1

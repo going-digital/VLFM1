@@ -18,7 +18,7 @@ TUNING = COMMON_BYTES + 0x3EB
 DETUNE = COMMON_BYTES + 0x4EB
 NOTE_COUNT = 128
 BLOCK_VOICES = 1
-SINGLE_VOICE_APP_END = 0xB8000
+SINGLE_VOICE_APP_END = 0xBA000
 FORMATS = ((1, 1), (1, 1), (1, 2), (1, 2), (2, 1), (2, 1), (2, 2), (2, 2),
            (1, 2), (1, 2), (2, 2), (2, 2), (1, 2), (2, 2), (2, 2))
 

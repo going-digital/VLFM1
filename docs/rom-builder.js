@@ -1,6 +1,6 @@
 import { readFirmware } from "./firmware.js";
 import { checkPresets, curveLayout, decodeBank, loadCodec, loadVoices, loadWindlist, packBank, readRomBanks, VOICE_BYTES, VOICE_COUNT } from "./rom-patches.js";
-import { BANK_CAPACITY, makePackage, makeRomOnlyPackage, unpackTemplate } from "./rom-package.js";
+import { makePackage, makeRomOnlyPackage, unpackTemplate } from "./rom-package.js";
 import { localAssets } from "./rom-data.js";
 import { appendRomDemos, readRomDemos } from "./rom-demos.js";
 import { packInternal } from "./rom-internal.js";
@@ -13,7 +13,7 @@ export function isMidiCapture(file) {
 export async function buildFromRom({ template, rom, windlist, voices: edited, wasm, scaffold, manifest, pressure }, progress = () => {}) {
   const midi = isMidiCapture(rom);
   if (midi) {
-    if (!template) throw new Error("A MIDI bank capture needs the full-effects base package 89351DDE.");
+    if (!template) throw new Error("A MIDI bank capture needs a supported full-effects base package.");
     if (rom.size !== CAPTURE_BYTES) throw new Error("Choose a complete MIDI voice set of 256 VL-70m presets.");
   } else if (rom.size !== 1024 * 1024) {
     throw new Error("Choose a raw 1 MiB VL-70m ROM dump.");
@@ -28,7 +28,7 @@ export async function buildFromRom({ template, rom, windlist, voices: edited, wa
     edited ? null : windlist.arrayBuffer().then((bytes) => new Uint8Array(bytes)),
     template ? readFirmware(template) : null,
   ]);
-  const layout = base ? unpackTemplate(base.image) : null;
+  const layout = base ? unpackTemplate(base) : null;
   let input;
   if (edited) {
     const { image, order } = await readRomBanks(source);
@@ -65,10 +65,10 @@ export async function buildFromRom({ template, rom, windlist, voices: edited, wa
     }
     const originals = decodeBank(layout.bank, curves, codec);
     const warnings = checkPresets(voices, originals);
-    const packed = packBank(voices, originals, curves, codec, BANK_CAPACITY, progress);
+    const packed = packBank(voices, originals, curves, codec, layout.capacity, progress);
     const firmware = await makePackage(base, layout, packed);
     const sourceName = midi ? "MIDI" : "ROM";
-    return { ...firmware, name: `VLFM1 89351DDE · ${sourceName} + Windlist`, order, warnings, packedBytes: packed.length };
+    return { ...firmware, name: `VLFM1 ${base.id} · ${sourceName} + Windlist`, order, warnings, packedBytes: packed.length };
   } finally {
     codec.close();
   }

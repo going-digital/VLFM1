@@ -102,9 +102,77 @@ The stall counter increments when a queued USB audio packet remains unread throu
 
 All 64 native dumps matched both the pre-flash backup and the ROM-derived factory bank. Slot 64 accepted a changed name and returned the edited payload byte for byte. A bad checksum preserved the current voice. The original Brassyn payload was restored and read back byte for byte.
 
+## System utilities and VL-XG
+
+The panel simulator verified all six ROM-derived Yamaha Custom voices and their native Common and Element replies, SYSTEM round trips and persistence, the 15-block CURRENT export and import, both initialization commands, and an injected failed flash write. The VL-XG checks covered selected-part editing, channel reassignment, silence on an unmapped program, and returning to Voice mode. In a VintgLd render, Master Tune at +100 cents measured +99.85 cents and System Transpose at +12 semitones measured +1200.26 cents. The native master-volume change from 127 to 63 reduced measured peak from 1380 to 345 PCM counts in that test.
+
+In the full-effects builds, the three Compressor inserts and Thin Gtr's system return accepted attack, threshold and output-level edits. Muting the Compressor output silenced the inserts' wet paths and preserved Thin Gtr's dry path. The factory settings preserved the reference PCM. Ratios and release remain tied to the captured configurations.
+
+Offline full-effects replay matched all 256 factory presets, 37 Windlist voices and all ten demos played both onboard and from external MIDI. The browser built an identical ROM-only package from both supported ROM byte orders, with all 293 presets and ten demos. An audit decrypted the template and found all 15 asset slots blank, totaling 482,608 zero-filled bytes before adding local data.
+
+Replacing only the full-effects startup image with the browser reconstruction preserved all 256 factory preset renders and both playback paths for all ten demos. The reconstructed postprocessor startup matched byte for byte. The 128 mono and stereo mixer gain pairs can also be generated exactly from the ROM attenuation table at `0xC64F0`. The full browser profile still needs locally generated effect coefficients and routing data.
+
+| 360 MHz build | App flash used / available | Linked SRAM used / available |
+| --- | ---: | ---: |
+| Full-effects ZX0 `52852315` | 734,544 / 741,308 B | 484,852 / 495,872 B |
+| Browser ROM-only ZX0 `8CC5765C` | 728,328 / 733,116 B | 280,932 / 495,872 B |
+| Stock-only LZ4 `6123226E` | 733,828 / 737,212 B | 485,308 / 495,872 B |
+
+The full strict-emulator sweep exercised 293 factory and Windlist presets plus 64 Internal slots on each breath controller. It reported zero missed refills in 714 cold recalls per profile. These sweeps used the preceding full-effects `EFFAEF7C` and ROM-only `8A711A0D` / `CC9A9EFE` builds. The ROM-only `CC9A9EFE` application differed from `8A711A0D` only at three build identifier words. On the full-effects `D44A9DC0` build, the emulated USB audio captures of Jazz Sax and Eastern also recorded zero missed refills and zero USB underruns. The callback code for these runs is shared with the builds in the table.
+
+The final ZX0 packages retested seven stock voices, including AliBaba, SimpleSy and VintgLd, and five Internal slots on each breath controller. Strict fm1-emu reported zero missed refills in 24 cold recalls per package. The full-effects package also passed the four Compressor routes with edited settings and zero misses on both breath controllers. Both final packages passed SYSTEM import and SYSTEM, CUSTOM and CURRENT readback over emulated USB MIDI.
+
+### Physical FM-1, full-effects ZX0 build 52852315
+
+The FM-1 rebooted into `52852315` after installation over USB MIDI from `A16B0C6C`. All six Custom voices and all 64 Internal setups matched their pre-flash backups. One Custom voice and one Internal setup accepted a temporary import and were restored byte for byte. The FM-1 also passed native and XG SYSTEM import and readback, rejected a bad SYSTEM checksum, and round-tripped all 15 CURRENT blocks. Panel Dump Out matched direct USB MIDI requests byte for byte for SYSTEM, CURRENT, the six-slot CUSTOM bank and the 64-slot INTERNAL bank.
+
+USB audio confirmed that VL-XG played Squeeze on the reassigned MIDI channel 7, retained a 12-semitone working shift on recall, silenced an unmapped program and a disabled part, and resumed playback on a mapped program. Voice mode also resumed playback on its original channel. The capture had zero missed refills, holds, stalls and CoreAudio timestamp gaps.
+
+Muted USB timing ran at 360 MHz with effects enabled. Each controller played 19 stock presets, one Windlist voice and six Internal setups, including AliBaba, SimpleSy, VintgLd and Ossyncro. Each trial used a 2.2-second held note with 80 scheduled breath and bend updates.
+
+| Breath input | Presets with audio | Idle missed refills / USB holds | Sustained missed refills / USB holds | Peak measured render time |
+| --- | ---: | ---: | ---: | ---: |
+| CC2 | 26 | 0 / 0 | 0 / 0 | 6.784 ms |
+| CC11 | 26 | 0 / 0 | 0 / 0 | 6.825 ms |
+
+All six timing captures had zero USB stalls, missing frames and timestamp gaps. The initial CC2 pass exposed a CoreAudio queue-reset race and a host test setup that zeroed CC11 expression. The recorded results are from the corrected rerun on the same firmware. A cross-device SysEx test with a physical VL70-m remains pending.
+
+## Parameter-driven factory effects
+
+The full-effects build derives Delay L/C/R, Delay L/R, Echo and Cross Delay configuration from saved tap times, feedback, damping, filters, mixing and routing. The coefficient test covers 195 factory Variation records and 423 edited delay settings against Yamaha's H8 register uploads. In the panel simulator, the early stereo taps were audible in VintgLd, Waterphn, Eastern and SimpleSy with the 40/85 ms settings, and absent during the same window with the 190/230 ms settings.
+
+The Compressor uses measured MU2000 release coefficients and supports editing among the three captured ratio curves over SysEx. Aural Exciter supports edited drive and harmonic mix, and Tremolo supports all 128 saved rate codes. Overdrive, Distortion and Amp Simulator derive drive and output gain using the sampled MU2000 gain words. Their edited inserts also honor the saved dry/wet balance. Filter and cabinet settings for these inserts still need a matching setup.
+
+Panel simulator tests copied factory voices to Custom, edited a delay time, Compressor release, Exciter drive, Tremolo rate, Overdrive drive and Amp Simulator drive, then verified the saved values after reboot.
+
+Offline replay of `8F03EFE3` matched `52852315` for all 256 factory presets in the wind and CC2/CC11 WX Expand fixtures, all 37 Windlist voices, and all ten demos played onboard and from external MIDI. Strict fm1-emu at 360 MHz completed 24 cold factory and Internal recalls across CC2 and CC11 with zero missed refills. The longest emulated callback was 5.103 ms.
+
+The application uses 739,804 of 741,308 flash bytes, leaving 1,504 bytes. It uses 484,916 of 495,872 bytes of linked SRAM, leaving 10,956 bytes, including the 8,192-byte platform reserve.
+
+### Physical FM-1, build 8F03EFE3
+
+The FM-1 ran at 360 MHz with effects enabled and the speaker DMA muted. Each controller played all 256 stock presets with a 0.88-second breath-and-bend phrase. The sustained test held each note for 2.2 seconds and covered 12 demanding stock presets and 34 edited setups. The edited trials read back the parameters over native Yamaha SysEx before playing each note. Every trial received its scheduled MIDI messages and produced USB audio.
+
+| Controller | Stock bank | Sustained stock / edited | Missed refills | USB holds | Peak render |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CC2 | 256 | 12 / 34 | 0 | 0 | 6.995 ms |
+| CC11 | 256 | 12 / 34 | 0 | 0 | 7.015 ms |
+
+The 32 CoreAudio captures, including both idle captures, had zero USB stalls, timestamp gaps and missing frames. Tests restored the pre-test system settings and master-volume control and left the speaker muted.
+
+## Larger-text interface
+
+The full-effects ZX0 build `5A6D39DD` uses larger text on the HOME screen, menus and editor. Offline replay matched `8F03EFE3` for all 256 factory presets and all ten onboard and externally driven demos. Strict fm1-emu at 360 MHz completed 24 cold factory and Internal recalls over CC2 and CC11 with zero missed refills and a peak callback of 5.137 ms.
+
+The full-effects application occupies 736,704 of 741,308 flash bytes and uses 484,916 of 495,872 bytes of linked SRAM. A physical FM-1 rebooted successfully into `5A6D39DD` at 360 MHz with the speaker enabled. The native System, six Custom and 64 Internal slot dumps matched the pre-install backups byte for byte. The full physical audio timing sweep above remains the measurement of `8F03EFE3`.
+
+The browser ROM-only build `CC01EEDC` includes the updated interface, all 293 presets, 64 factory Internal setups and all ten demos. Both supported ROM byte orders produce the same package SHA-256, `09a6040db82a5c4f88d7812750e2f9d9752372af33da7c390f0303bb97df876c`. Its 24 strict cold recalls at 360 MHz had zero missed refills and a peak callback of 4.797 ms. All 15 scaffold asset slots were checked for zero contents. The full-effects browser option also reproduces the original `5A6D39DD` package byte for byte from the matching local inputs, and verifies all 293 decoded records if the bank is edited within the available space.
+
 ## Additional limitations
 
 - The synth is monophonic. It accepts external velocity and uses fixed audition velocity and breath for the panel keys in the standard profile.
 - Bluetooth audio uses SBC in the experimental profile. Physical pairing, streaming and total playback latency still need broader hardware coverage.
 - Experimental Crossfade Speed and Interpolation Speed have FM-1 measurements. A controlled VL70-m comparison remains pending.
+- The ROM-only browser profile uses reconstructed startup and a lightweight room reverb. Reproducing the full-effects build from ROM and BEST-OF.LIB alone still needs a replacement for the captured effects data.
+- Parameter-driven edits still need coverage for Reverb, the remaining modulation controls, Pitch Change, Early Reflections, gate effects and Touch Wah. A delay that exceeds the shared history uses the saved direct level. Missing VL70-m algorithms include Auto Pan, Auto Wah, Noise Gate and Karaoke. The remaining Reverb variants still need verification. VL-XG supports a single assigned part and a subset of the native parameter matrix.
 - Guithero's relative demo loudness is logged for later investigation.

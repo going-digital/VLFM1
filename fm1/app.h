@@ -13,6 +13,8 @@
 #endif
 #define APP_CANVAS_PX (240u * FMPM_CANVAS_ROWS)
 #define APP_BTDEV
+#define APP_SYSEX
+int app_sysex(const uint8_t *frame, uint32_t length);
 #define APP_SYSEX_BYTE
 void app_sysex_byte(uint8_t byte);
 #define FMPM_CUSTOM_USB_RESET app_custom_usb_reset

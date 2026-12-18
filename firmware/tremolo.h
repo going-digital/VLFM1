@@ -18,6 +18,7 @@ struct fmpm_tremolo {
     float previous, high, low, smoothed, gain;
 };
 
+void fmpm_tremolo_rate(struct fmpm_tremolo_config *config, unsigned rate);
 void fmpm_tremolo_reset(struct fmpm_tremolo *state, float *history);
 void fmpm_tremolo_process(struct fmpm_tremolo *state, const struct fmpm_tremolo_config *config,
                          unsigned frames, const float *mono, float *stereo);

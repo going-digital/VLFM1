@@ -10,6 +10,13 @@ static const struct fmpm_meg_dynamics exciter_dynamics = {
     Q15(0x05a8 * 32), Q15(0x7fff), Q15(0x016f), Q15(0x7fde), FMPM_MEG_RATIO_2,
 };
 
+void fmpm_exciter_controls(struct fmpm_exciter_config *config, unsigned drive, unsigned mix)
+{
+    config->drive = drive * (258.0f * 0x1p-14f);
+    /* The two MEG near-unity transfers precede the scaled harmonic return. */
+    config->mix = mix * (129.0f * 0x1p-15f * (32767.0f * 0x1p-15f) * (32767.0f * 0x1p-15f));
+}
+
 void fmpm_exciter_process(struct fmpm_exciter *state, const struct fmpm_exciter_config *config,
                           unsigned frames, const float *mono, float *stereo)
 {

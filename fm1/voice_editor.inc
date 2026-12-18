@@ -2,7 +2,9 @@
  * between requests, and the main loop commits it to the selected bank. */
 enum fmpm_editor_format {
     EDIT_PART, EDIT_CENTERED_PART, EDIT_DETUNE, EDIT_MISC, EDIT_CENTERED_MISC, EDIT_HEADER, EDIT_NAME,
-    EDIT_EFFECT, EDIT_EFFECT_INFO, EDIT_EFFECT_ROUTE, EDIT_EQ, EDIT_VARIATION_EQ, EDIT_STEREO_EQ,
+    EDIT_EFFECT, EDIT_EFFECT_INFO, EDIT_EFFECT_ROUTE, EDIT_EQ, EDIT_VARIATION_EQ, EDIT_STEREO_EQ, EDIT_COMPRESSOR, EDIT_EXCITER, EDIT_TREMOLO, EDIT_MONO_DRIVE, EDIT_VARIATION_DRIVE, EDIT_AMP, EDIT_DRIVE_MIX,
+    EDIT_DELAY_COMMON, EDIT_DELAY_LCR, EDIT_DELAY_LR, EDIT_ECHO, EDIT_CROSS, EDIT_STEREO_DELAY,
+    EDIT_DELAY_TAP, EDIT_DELAY_LCR_TAP, EDIT_DELAY_LR_TAP, EDIT_ECHO_TAP,
     EDIT_ELEMENT, EDIT_SIGNED_ELEMENT, EDIT_SIGNED_PAIR, EDIT_CUTOFF, EDIT_KEY_PITCH, EDIT_KEY_SENSITIVITY,
     EDIT_DELAY_LENGTH, EDIT_MODEL_OPTION,
 };
@@ -255,6 +257,60 @@ static const struct fmpm_editor_parameter {
     FX_EQ("EQ mid width", 85, 10, 120, EDIT_EQ, EDIT_DISTORTION),
     EQ_FIELDS(EDIT_VARIATION_EQ, EDIT_VARIATION, 44, 46, 48, 50, 52, 54, 56),
     EQ_FIELDS(EDIT_STEREO_EQ, EDIT_VARIATION, 46, 74, 75, 76, 50, 44, 48),
+#if FMPM_FACTORY_COMPRESSOR && FMPM_CUSTOM_EFFECTS
+    {"Compressor attack", 44, 0, 19, EDIT_COMPRESSOR, EDIT_VARIATION},
+    {"Compressor release", 46, 0, 67, EDIT_COMPRESSOR, EDIT_VARIATION},
+    {"Compressor threshold", 48, 79, 121, EDIT_COMPRESSOR, EDIT_VARIATION},
+    {"Compressor output", 52, 0, 127, EDIT_COMPRESSOR, EDIT_VARIATION},
+#endif
+#if FMPM_FACTORY_AURAL_EXCITER && FMPM_CUSTOM_EFFECTS
+    {"Exciter drive", 46, 0, 127, EDIT_EXCITER, EDIT_VARIATION},
+    {"Exciter mix", 48, 0, 127, EDIT_EXCITER, EDIT_VARIATION},
+#endif
+#if FMPM_FACTORY_TREMOLO && FMPM_CUSTOM_EFFECTS
+    {"Tremolo LFO rate", 44, 0, 127, EDIT_TREMOLO, EDIT_VARIATION},
+#endif
+#if FMPM_FACTORY_SOFTWARE_DRIVE && FMPM_CUSTOM_EFFECTS
+    {"Drive", 82, 0, 127, EDIT_MONO_DRIVE, EDIT_DISTORTION},
+    {"Output level", 86, 0, 127, EDIT_MONO_DRIVE, EDIT_DISTORTION},
+    {"Dry / Wet", 91, -63, 63, EDIT_MONO_DRIVE, EDIT_DISTORTION},
+    {"Drive", 44, 0, 127, EDIT_VARIATION_DRIVE, EDIT_VARIATION},
+    {"Output level", 52, 0, 127, EDIT_VARIATION_DRIVE, EDIT_VARIATION},
+#endif
+#if FMPM_FACTORY_SOFTWARE_AMP && FMPM_CUSTOM_EFFECTS
+    {"Drive", 44, 0, 127, EDIT_AMP, EDIT_VARIATION},
+    {"Output level", 50, 0, 127, EDIT_AMP, EDIT_VARIATION},
+#endif
+#if FMPM_CUSTOM_EFFECTS && (FMPM_FACTORY_SOFTWARE_DRIVE || FMPM_FACTORY_SOFTWARE_AMP)
+    {"Dry / Wet", 62, -63, 63, EDIT_DRIVE_MIX, EDIT_VARIATION},
+#endif
+#if FMPM_FACTORY_DELAY && FMPM_CUSTOM_EFFECTS
+    {"Left delay (0.1 ms)", 43, 1, 7150, EDIT_DELAY_TAP, EDIT_VARIATION},
+    {"Right delay (0.1 ms)", 45, 1, 7150, EDIT_DELAY_TAP, EDIT_VARIATION},
+    {"Center delay (0.1 ms)", 47, 1, 7150, EDIT_DELAY_LCR_TAP, EDIT_VARIATION},
+    {"Feedback delay (0.1 ms)", 49, 1, 7150, EDIT_DELAY_LCR_TAP, EDIT_VARIATION},
+    {"Feedback delay 1 (0.1 ms)", 47, 1, 7150, EDIT_DELAY_LR_TAP, EDIT_VARIATION},
+    {"Feedback delay 2 (0.1 ms)", 49, 1, 7150, EDIT_DELAY_LR_TAP, EDIT_VARIATION},
+    {"Feedback level", 52, -63, 63, EDIT_DELAY_LCR, EDIT_VARIATION},
+    {"Feedback level", 52, -63, 63, EDIT_DELAY_LR, EDIT_VARIATION},
+    {"Center level", 54, 0, 127, EDIT_DELAY_LCR, EDIT_VARIATION},
+    {"High damping", 56, 1, 10, EDIT_DELAY_LCR, EDIT_VARIATION},
+    {"High damping", 54, 1, 10, EDIT_DELAY_LR, EDIT_VARIATION},
+    {"Dry / Wet", 62, -63, 63, EDIT_DELAY_COMMON, EDIT_VARIATION},
+    {"High-pass cutoff", 74, 0, 52, EDIT_DELAY_COMMON, EDIT_VARIATION},
+    {"Low-pass cutoff", 75, 34, 60, EDIT_DELAY_COMMON, EDIT_VARIATION},
+#if FMPM_FACTORY_STEREO_DELAY
+    {"Right delay (0.1 ms)", 47, 1, 3550, EDIT_ECHO_TAP, EDIT_VARIATION},
+    {"Left delay 2 (0.1 ms)", 53, 1, 3550, EDIT_ECHO_TAP, EDIT_VARIATION},
+    {"Right delay 2 (0.1 ms)", 55, 1, 3550, EDIT_ECHO_TAP, EDIT_VARIATION},
+    {"Left feedback", 46, -63, 63, EDIT_ECHO, EDIT_VARIATION},
+    {"Right feedback", 50, -63, 63, EDIT_ECHO, EDIT_VARIATION},
+    {"Delay 2 level", 58, 0, 127, EDIT_ECHO, EDIT_VARIATION},
+    {"Feedback level", 48, -63, 63, EDIT_CROSS, EDIT_VARIATION},
+    {"Input", 50, 0, 2, EDIT_CROSS, EDIT_VARIATION},
+    {"High damping", 52, 1, 10, EDIT_STEREO_DELAY, EDIT_VARIATION},
+#endif
+#endif
 #undef EQ_FIELDS
 #undef FX_EQ
 #undef EFFECT_INFO
@@ -351,6 +407,62 @@ static bool fmpm_editor_field_visible(const struct fmpm_editor_parameter *parame
     if (parameter->format == EDIT_STEREO_EQ)
         return *fmpm_editor_effect(41) == 77 && *fmpm_editor_effect(42) == 0 &&
             *fmpm_editor_effect(67) <= 1 && *fmpm_editor_effect(68) == 0;
+#if FMPM_FACTORY_COMPRESSOR && FMPM_CUSTOM_EFFECTS
+    if (parameter->format == EDIT_COMPRESSOR)
+        return *fmpm_editor_effect(41) == 83 && *fmpm_editor_effect(42) == 0;
+#endif
+#if FMPM_FACTORY_AURAL_EXCITER && FMPM_CUSTOM_EFFECTS
+    if (parameter->format == EDIT_EXCITER)
+        return *fmpm_editor_effect(41) == 81 && *fmpm_editor_effect(42) == 0;
+#endif
+#if FMPM_FACTORY_TREMOLO && FMPM_CUSTOM_EFFECTS
+    if (parameter->format == EDIT_TREMOLO)
+        return *fmpm_editor_effect(41) == 70 && *fmpm_editor_effect(42) == 0;
+#endif
+#if FMPM_FACTORY_SOFTWARE_DRIVE && FMPM_CUSTOM_EFFECTS
+    if (parameter->format == EDIT_MONO_DRIVE)
+        return (*fmpm_editor_effect(80) == 73 || *fmpm_editor_effect(80) == 74) &&
+            *fmpm_editor_effect(81) == 0 && *fmpm_editor_effect(92) == 0;
+    if (parameter->format == EDIT_VARIATION_DRIVE)
+        return (*fmpm_editor_effect(41) == 73 || *fmpm_editor_effect(41) == 74) &&
+            *fmpm_editor_effect(42) == 0 && *fmpm_editor_effect(67) == 0 && *fmpm_editor_effect(68) == 0;
+#endif
+#if FMPM_FACTORY_SOFTWARE_AMP && FMPM_CUSTOM_EFFECTS
+    if (parameter->format == EDIT_AMP)
+        return *fmpm_editor_effect(41) == 75 && *fmpm_editor_effect(42) == 0;
+#endif
+#if FMPM_CUSTOM_EFFECTS && (FMPM_FACTORY_SOFTWARE_DRIVE || FMPM_FACTORY_SOFTWARE_AMP)
+    if (parameter->format == EDIT_DRIVE_MIX) {
+        unsigned type = *fmpm_editor_effect(41);
+        return type >= 73 && type <= 75 && *fmpm_editor_effect(42) == 0 &&
+            *fmpm_editor_effect(67) == 0 && *fmpm_editor_effect(68) == 0;
+    }
+#endif
+#if FMPM_FACTORY_DELAY && FMPM_CUSTOM_EFFECTS
+    if (parameter->format >= EDIT_DELAY_COMMON && parameter->format <= EDIT_ECHO_TAP) {
+        unsigned type = *fmpm_editor_effect(41);
+        unsigned last = FMPM_DELAY_LR;
+#if FMPM_FACTORY_STEREO_DELAY
+        last = FMPM_DELAY_CROSS;
+#endif
+        if (*fmpm_editor_effect(42) || type < FMPM_DELAY_LCR || type > last)
+            return false;
+        if (parameter->format == EDIT_DELAY_LCR || parameter->format == EDIT_DELAY_LCR_TAP)
+            return type == FMPM_DELAY_LCR;
+        if (parameter->format == EDIT_DELAY_LR || parameter->format == EDIT_DELAY_LR_TAP)
+            return type == FMPM_DELAY_LR;
+        if (parameter->format == EDIT_ECHO || parameter->format == EDIT_ECHO_TAP)
+            return type == FMPM_DELAY_ECHO;
+        if (parameter->format == EDIT_CROSS)
+            return type == FMPM_DELAY_CROSS;
+        if (parameter->format == EDIT_STEREO_DELAY)
+            return type >= FMPM_DELAY_ECHO;
+        if (parameter->format == EDIT_DELAY_TAP && parameter->address == 45 && type == FMPM_DELAY_ECHO)
+            return false;
+        if (parameter->address == 62)
+            return *fmpm_editor_effect(67) == 0;
+    }
+#endif
     if (parameter->group == EDIT_VARIATION) {
         if (parameter->format == EDIT_PART || parameter->address == 63 || parameter->address == 64)
             return *fmpm_editor_effect(67) == 1;
@@ -389,12 +501,28 @@ static bool fmpm_editor_signed_element(const struct fmpm_editor_parameter *param
 static bool fmpm_editor_centered(const struct fmpm_editor_parameter *parameter)
 {
     return parameter->format == EDIT_CENTERED_PART || parameter->format == EDIT_CENTERED_MISC ||
+        ((parameter->format == EDIT_DRIVE_MIX || parameter->format == EDIT_MONO_DRIVE) && parameter->minimum < 0) ||
+        (parameter->format >= EDIT_DELAY_COMMON && parameter->format <= EDIT_CROSS && parameter->minimum < 0) ||
         (parameter->format >= EDIT_EQ && parameter->format <= EDIT_STEREO_EQ && parameter->minimum < 0);
+}
+
+static bool fmpm_editor_pair(const struct fmpm_editor_parameter *parameter)
+{
+    return parameter->format == EDIT_KEY_PITCH || parameter->format == EDIT_DELAY_LENGTH ||
+        (parameter->format >= EDIT_DELAY_TAP && parameter->format <= EDIT_ECHO_TAP);
 }
 
 static bool fmpm_editor_route_editable(const struct fmpm_editor_parameter *parameter)
 {
     const unsigned type = *fmpm_editor_effect(parameter->address == 92 ? 80 : 41);
+#if FMPM_FACTORY_DELAY && FMPM_CUSTOM_EFFECTS
+    if (parameter->address != 92 && (type == FMPM_DELAY_LCR || type == FMPM_DELAY_LR))
+        return true;
+#if FMPM_FACTORY_STEREO_DELAY
+    if (parameter->address != 92 && (type == FMPM_DELAY_ECHO || type == FMPM_DELAY_CROSS))
+        return true;
+#endif
+#endif
     return parameter->address == 67 ? type == 77 : type == 76 || type == 77;
 }
 
@@ -406,7 +534,7 @@ static int fmpm_editor_number(const struct fmpm_editor_parameter *parameter, con
         return fmpm_signed8((uint8_t)((raw[0] & 1u) * 128u + raw[1]));
     if (parameter->format == EDIT_DETUNE)
         return (raw[0] & 15) * 16 + (raw[1] & 15) - 128;
-    if (parameter->format == EDIT_KEY_PITCH || parameter->format == EDIT_DELAY_LENGTH)
+    if (fmpm_editor_pair(parameter))
         return (raw[0] & 127) * 128 + (raw[1] & 127);
     if (fmpm_editor_centered(parameter))
         return (int)*raw - 64;
@@ -443,8 +571,13 @@ static void fmpm_editor_change(int step)
     }
     int previous = fmpm_editor_number(parameter, raw);
     bool signed_cutoff = parameter->format == EDIT_CUTOFF && fmpm_editor_signed_element(parameter);
+    int maximum = signed_cutoff ? 63 : parameter->maximum;
+#if FMPM_FACTORY_STEREO_DELAY && FMPM_CUSTOM_EFFECTS
+    if (parameter->format == EDIT_DELAY_TAP && *fmpm_editor_effect(41) >= FMPM_DELAY_ECHO)
+        maximum = 3550;
+#endif
     int value = clamp(previous + clamp(step, -4096, 4096),
-                      signed_cutoff ? -64 : parameter->minimum, signed_cutoff ? 63 : parameter->maximum);
+                      signed_cutoff ? -64 : parameter->minimum, maximum);
     if (value == previous)
         return;
     if (parameter->format == EDIT_MODEL_OPTION) {
@@ -465,7 +598,7 @@ static void fmpm_editor_change(int step)
         value += 128;
         *raw++ = (uint8_t)(value >> 4);
         value &= 15;
-    } else if (parameter->format == EDIT_KEY_PITCH || parameter->format == EDIT_DELAY_LENGTH) {
+    } else if (fmpm_editor_pair(parameter)) {
         *raw++ = (uint8_t)(value >> 7);
     } else if (parameter->format == EDIT_SIGNED_PAIR) {
         raw[0] = (uint8_t)value >> 7;

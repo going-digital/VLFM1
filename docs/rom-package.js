@@ -1,11 +1,13 @@
-// Package offsets for the SHA-256-pinned build 89351DDE. The bank is stored
-// within the app slot, and the two PI32 immediate operands are its byte size.
+// Package offsets for the SHA-256-pinned full-effects builds. The PI32
+// immediate operands supply the byte size of the compressed bank.
 import { checkUfw, productOf, sha256hex, ufwEntries } from "./vendor/fm1-base/fm1pkg.js";
 
-export const BANK_CAPACITY = 233756;
-const BANK_OFFSET = 0x332f4;
-const PRESET_TABLE_OFFSET = 0x70610;
-const SIZE_IMMEDIATES = [0xb1dc, 0xd36a];
+const fullEffectsLayouts = {
+  "89351DDE": { appEnd: 0xb8000, capacity: 233756, bankOffset: 0x332f4, presetTableOffset: 0x70610,
+    sizeImmediates: [0xb1dc, 0xd36a] },
+  "5A6D39DD": { appEnd: 0xba000, capacity: 233756, bankOffset: 0x36d64, presetTableOffset: 0x74e14,
+    sizeImmediates: [0xb500] },
+};
 const FLASH_APP = 0x4000;
 const SFC_KEY = 0x980f;
 
@@ -49,17 +51,22 @@ function flashLayout(logicalImage, flashEnd) {
   return { part, flash, area, view, size, app, room };
 }
 
-export function unpackTemplate(logicalImage) {
-  const layout = flashLayout(logicalImage, 0xb8000);
-  if (BANK_OFFSET + BANK_CAPACITY > layout.app + layout.room ||
-      SIZE_IMMEDIATES.some((offset, i) => layout.view.getUint16(offset - 2, true) !== (0xffc0 + i) ||
-        layout.view.getUint32(offset, true) !== BANK_CAPACITY)) {
-    throw new Error("Unexpected application layout for build 89351DDE.");
+export function unpackTemplate(base) {
+  const spec = fullEffectsLayouts[base.id];
+  if (!spec) throw new Error("Unsupported full-effects layout.");
+  const { capacity, bankOffset, presetTableOffset, sizeImmediates } = spec;
+  const layout = flashLayout(base.image, spec.appEnd);
+  if (bankOffset + capacity > layout.app + layout.room ||
+      presetTableOffset + 1128 > layout.app + layout.room ||
+      sizeImmediates.some((offset, i) => layout.view.getUint16(offset - 2, true) !== (0xffc0 + i) ||
+        layout.view.getUint32(offset, true) !== capacity)) {
+    throw new Error(`Unexpected application layout for build ${base.id}.`);
   }
   return {
     ...layout,
-    bank: layout.area.subarray(BANK_OFFSET, BANK_OFFSET + BANK_CAPACITY),
-    presetTables: layout.area.subarray(PRESET_TABLE_OFFSET, PRESET_TABLE_OFFSET + 1128),
+    capacity, sizeImmediates,
+    bank: layout.area.subarray(bankOffset, bankOffset + capacity),
+    presetTables: layout.area.subarray(presetTableOffset, presetTableOffset + 1128),
   };
 }
 
@@ -81,11 +88,11 @@ function updateUfw(image, template) {
 }
 
 export async function makePackage(base, template, bank) {
-  if (bank.length > BANK_CAPACITY) throw new Error("The new preset bank exceeds this template's capacity.");
+  if (bank.length > template.capacity) throw new Error("The new preset bank exceeds this template's capacity.");
   template.bank.fill(0xff);
   template.bank.set(bank);
   const { view } = template;
-  for (const offset of SIZE_IMMEDIATES) view.setUint32(offset, bank.length, true);
+  for (const offset of template.sizeImmediates) view.setUint32(offset, bank.length, true);
   return sealPackage(base.image, template, base.product);
 }
 

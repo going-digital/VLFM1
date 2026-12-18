@@ -64,7 +64,7 @@ def unpack_bank(data, group_size, library):
     return bytes(bank)
 
 
-def template_bank(template, library):
+def template_bank(template, library, *, require_stock=True):
     header = (template / "core/patch_bank.h").read_text()
     match = re.search(r"^#define\s+FMPM_PATCH_GROUP_COUNT\s+(\d+)\b", header, re.M)
     group = int(match[1]) if match else 0
@@ -72,7 +72,7 @@ def template_bank(template, library):
         raise ValueError("Cannot determine the template's four- or eight-voice group size")
     packed = bytes(values(initializer(template / "factory_assets.inc", "factory_bank")))
     bank = unpack_bank(packed, group, library)
-    if sha256(bank).hexdigest() != STOCK_BANK_SHA256:
+    if require_stock and sha256(bank).hexdigest() != STOCK_BANK_SHA256:
         raise ValueError("Use a staged FM-1 application with the original VL70-m preset bank as the template")
     return group, packed, split_bank(bank)
 
@@ -109,6 +109,17 @@ def inspect_bank(records, stock, profiles, effect_map):
     return presets
 
 
+def replace_packed_bank(path, packed):
+    source = path.read_text()
+    match = re.search(r"\bstatic const uint8_t factory_bank\[\]\s*=\s*\{\n.*?\n\};", source, re.S)
+    if match is None:
+        raise ValueError("Cannot replace the staged factory bank declaration")
+    with path.open("w", encoding="ascii") as output:
+        output.write(source[:match.start()] + "static const uint8_t factory_bank[] = {\n")
+        write_bytes(output, packed)
+        output.write("};" + source[match.end():])
+
+
 def stage_preset_bank(template, destination, packed, digest):
     destination.mkdir(parents=True)
     # Build output is deliberately excluded. Reuse the platform and generated
@@ -120,15 +131,7 @@ def stage_preset_bank(template, destination, packed, digest):
         source = template / name
         if source.is_dir():
             shutil.copytree(source, destination / name)
-    path = destination / "factory_assets.inc"
-    source = path.read_text()
-    match = re.search(r"\bstatic const uint8_t factory_bank\[\]\s*=\s*\{\n.*?\n\};", source, re.S)
-    if match is None:
-        raise ValueError("Cannot replace the staged factory bank declaration")
-    with path.open("w", encoding="ascii") as output:
-        output.write(source[:match.start()] + "static const uint8_t factory_bank[] = {\n")
-        write_bytes(output, packed)
-        output.write("};" + source[match.end():])
+    replace_packed_bank(destination / "factory_assets.inc", packed)
     with (destination / "fm1.toml").open("a", encoding="utf-8") as config:
         config.write(f"\n# Converted preset bank SHA-256 {digest}\n")
 

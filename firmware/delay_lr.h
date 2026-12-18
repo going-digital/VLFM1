@@ -25,6 +25,10 @@ struct fmpm_delay_lr {
 };
 
 enum { FMPM_DELAY_LR_NATIVE_WORDS = 56 };
+enum { FMPM_DELAY_LCR = 5, FMPM_DELAY_LR = 6, FMPM_DELAY_ECHO = 7, FMPM_DELAY_CROSS = 8 };
+
+void fmpm_delay_mix_codes(unsigned balance, uint8_t codes[2]);
+int fmpm_delay_input_filters(float filter[2][3], unsigned highpass, unsigned lowpass);
 
 /* Load the input and feedback filters from the native coefficient upload.
  * Tap ages and the stereo mixer are configured separately. */
@@ -32,6 +36,10 @@ void fmpm_delay_lr_native_filters(struct fmpm_delay_lr_config *config,
                                   const uint16_t words[FMPM_DELAY_LR_NATIVE_WORDS]);
 void fmpm_delay_lcr_native_filters(struct fmpm_delay_lr_config *config,
                                    const uint16_t words[FMPM_DELAY_LR_NATIVE_WORDS], const float wet[2]);
+
+/* Decode the Yamaha Variation block (starting at the type bytes). */
+int fmpm_delay_lr_parameters(struct fmpm_delay_lr_config *config, const uint8_t *variation,
+                              const float dry[2], const float wet[2]);
 
 /* Uses one float per frame of the longest of the four delays. The host delay
  * program writes the right lane first and the left lane overwrites it.

@@ -40,11 +40,31 @@ const struct fmpm_internal_voice *fmpm_performance_internal(const struct fmpm_pe
     return factory;
 }
 
+int fmpm_factory_custom_program(unsigned slot)
+{
+    /* H8 Factory Set routine 002074 copies these Preset 1 programs.
+     * The table at ROM 04941C is outside the replaceable voice banks. */
+    static const uint8_t program[FMPM_CUSTOM_SLOTS] = {66, 65, 63, 68, 64, 69};
+    return slot < FMPM_CUSTOM_SLOTS ? program[slot] : -1;
+}
+
+bool fmpm_custom_model_available(const struct fmpm_performance *state, unsigned program)
+{
+    return program < FMPM_CUSTOM_SLOTS &&
+           (state->factory_custom || (state->custom_voices && state->custom_voices[program]));
+}
+
 const uint8_t *fmpm_performance_voice_record(struct fmpm_performance *state, unsigned bank, unsigned program,
                                              uint8_t scratch[FMPM_PATCH_GROUP_BYTES])
 {
-    if (bank == FMPM_CUSTOM_BANK)
-        return state->custom_voices && program < FMPM_CUSTOM_SLOTS ? state->custom_voices[program] : NULL;
+    if (bank == FMPM_CUSTOM_BANK) {
+        if (!fmpm_custom_model_available(state, program))
+            return NULL;
+        if (state->custom_voices && state->custom_voices[program])
+            return state->custom_voices[program];
+        bank = 0;
+        program = (unsigned)fmpm_factory_custom_program(program);
+    }
     return state->patch_cache
         ? fmpm_patch_read_cached(state->bank_data, state->bank_size, bank, program, state->patch_cache)
         : fmpm_patch_read(state->bank_data, state->bank_size, bank, program, scratch);
@@ -71,6 +91,11 @@ struct fmpm_event fmpm_performance_select(struct fmpm_performance *state,
         fmpm_internal_materialize(&overlay, internal, record, state->tables);
         internal = &overlay;
     }
+    uint8_t part[sizeof(state->preset.part)], effects[sizeof(state->preset.effects)];
+    if (state->xg_mode) {
+        memcpy(part, state->preset.part, sizeof(part));
+        memcpy(effects, state->preset.effects, sizeof(effects));
+    }
     if (fmpm_preset_load_parts(&state->preset, state->tables, internal ? internal->common : record,
                                           record + FMPM_PATCH_COMMON_BYTES,
                                           internal ? internal->controls : NULL) != 0)
@@ -86,7 +111,10 @@ struct fmpm_event fmpm_performance_select(struct fmpm_performance *state,
     /* Factory recall resets key scaling and retains the controller pairs. */
     memcpy(state->preset.extra + MISC_SCALE_START, state->tables->extra_defaults + MISC_SCALE_START,
            MISC_SCALE_END - MISC_SCALE_START + 1);
-    if (internal) {
+    if (state->xg_mode) {
+        memcpy(state->preset.part, part, sizeof(part));
+        memcpy(state->preset.effects, effects, sizeof(effects));
+    } else if (internal) {
         fmpm_voice_overrides_apply(&state->preset, &internal->overrides);
         state->overrides_active = true;
     } else if (source_bank == FMPM_CUSTOM_BANK && (state->custom_edit_mask & (1u << source_program))) {
@@ -121,6 +149,7 @@ int fmpm_performance_init(struct fmpm_performance *state,
 {
     memset(state, 0, sizeof(*state));
     state->tables = tables;
+    state->master_volume = 127;
     state->bank_data = bank_data;
     state->bank_size = bank_size;
     state->active_note = NO_NOTE;
@@ -159,7 +188,8 @@ static int note_detune(struct fmpm_performance *state, uint8_t midi_key)
     uint8_t key = (uint8_t)(midi_key + fmpm_offset(part[8]));
     int scale_cents = fmpm_offset(part[0x3a + key % 12]);
     int part_detune = (part[9] & 15) * 16 + (part[10] & 15) - 128;
-    int detune = state->fine_tuning + part_detune / 2 + scale_cents * 160 / 125;
+    /* In 020B5C Yamaha combines master and scale tuning before rounding. */
+    int detune = state->fine_tuning + part_detune / 2 + (scale_cents * 10 + state->master_tuning) * 16 / 125;
 
     /* 020c6c draws for pan and pitch even when the voice has no pitch variation. */
     uint32_t random = state->note_random * UINT32_C(0x41c64e6d) + UINT32_C(0x3039);
@@ -227,7 +257,8 @@ static struct fmpm_event select_held_note(struct fmpm_performance *state, uint8_
     if (active == NO_NOTE)
         return (struct fmpm_event){.type = FMPM_RELEASE};
     uint8_t event_key;
-    int model_key = fmpm_preset_note_keys(&state->preset, active, state->coarse_tuning, &event_key);
+    int shift = state->coarse_tuning + state->system_transpose;
+    int model_key = fmpm_preset_note_keys(&state->preset, active, (int8_t)shift, &event_key);
     if (model_key < 0)
         return (struct fmpm_event){.type = FMPM_RELEASE};
     /* 01fcda disables Fingered portamento on the first note of a phrase. */
@@ -347,7 +378,7 @@ static struct fmpm_event update_source(struct fmpm_performance *state, uint8_t i
 static unsigned part_edit_offset(uint8_t address)
 {
     if (address == NOTE_SHIFT || address == PART_DETUNE ||
-        (address >= 0x0c && address <= 0x0d) || (address >= NOTE_LOW && address <= NOTE_HIGH))
+        (address >= 0x0b && address <= 0x14))
         return address;
     if ((address >= 0x15 && address <= 0x21) || (address >= 0x23 && address <= 0x27))
         return address;

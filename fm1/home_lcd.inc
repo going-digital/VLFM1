@@ -17,10 +17,10 @@ static const uint16_t fmpm_home_shades[16] = {
 #undef LCD_NAME_SHADE
 #undef LCD_BLEND_CHANNEL
 
-static void fmpm_draw_lcd_name(const char *name, int top, unsigned rows)
+static void fmpm_draw_lcd_large(const char *name, int y_start, int top, unsigned rows)
 {
-    enum { ADVANCE = 27, NAME_Y = 45 };
-    if (top + (int)rows <= NAME_Y)
+    enum { ADVANCE = 27 };
+    if (top + (int)rows <= y_start)
         return;
     for (unsigned i = 0; i < 8u && name[i]; ++i) {
         unsigned ch = (uint8_t)name[i];
@@ -29,7 +29,7 @@ static void fmpm_draw_lcd_name(const char *name, int top, unsigned rows)
         const struct fmpm_home_glyph *glyph = &fmpm_home_glyphs[ch - 32];
         const uint8_t *runs = fmpm_home_font + glyph->offset;
         const int x = 13 + (int)i * ADVANCE + glyph->left;
-        int y = NAME_Y + (int)glyph->top - top;
+        int y = y_start + (int)glyph->top - top;
         int end = y + glyph->height;
         if (end <= 0)
             continue;
@@ -52,6 +52,11 @@ static void fmpm_draw_lcd_name(const char *name, int top, unsigned rows)
             y += height;
         }
     }
+}
+
+static void fmpm_draw_lcd_name(const char *name, int top, unsigned rows)
+{
+    fmpm_draw_lcd_large(name, 45, top, rows);
 }
 
 static void fmpm_draw_home_patch(const struct fmpm_panel_view *view, int top, unsigned rows)
@@ -82,9 +87,9 @@ static void fmpm_draw_home_status(int top)
 {
     cv_rect(13, 61 - top, 214, 1, FMPM_LCD_RULE);
     if (fmpm_custom_ready)
-        cv_text(13, 67 - top, &FONT_S, "Saving Custom", FMPM_LCD_INK);
+        cv_text(13, 63 - top, &FONT_M, "Saving Custom", FMPM_LCD_INK);
     else if (fmpm_ui.custom_result == FMPM_SAVE_FAILED)
-        cv_text(13, 67 - top, &FONT_S, fmpm_ui.internal_save ? "Internal save failed" : "Custom save failed", FMPM_LCD_INK);
+        cv_text(13, 63 - top, &FONT_M, fmpm_ui.internal_save ? "Internal save failed" : "Custom save failed", FMPM_LCD_INK);
     else if (fmpm_ui.custom_result == FMPM_SAVE_OK)
-        cv_text(13, 67 - top, &FONT_S, fmpm_ui.internal_save ? "Internal saved" : "Custom saved", FMPM_LCD_INK);
+        cv_text(13, 63 - top, &FONT_M, fmpm_ui.internal_save ? "Internal saved" : "Custom saved", FMPM_LCD_INK);
 }

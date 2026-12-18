@@ -14,7 +14,7 @@ The experimental 360 MHz ROM-only profile uses reconstructed startup and a light
 
 ### Optional full-effects profile
 
-Open **Use an existing full-effects package** and select your local `89351DDE` package to use its synth startup, effects and demos with the ROM build. The browser verifies its SHA-256 and uses its 233,756-byte preset slot. Effect settings outside the base package's presets use the firmware's parameter-based fallback and the builder lists the affected presets. You can also play or install the existing package directly by leaving the ROM and library fields empty.
+Open **Use an existing full-effects package** and select your local `5A6D39DD` package to use the larger-text UI, synth startup, effects, factory Internal setups and demos from that build. The older `89351DDE` package is also supported. The browser verifies the package SHA-256 and uses its 233,756-byte preset slot. Effect settings outside the base package's presets can use the firmware's parameter-based fallback and the builder lists the affected presets. The ROM-only build has more space for edited presets and reconstructs the Internal setups from the selected ROM. You can also play or install a supported existing package directly by leaving the ROM and library fields empty.
 
 Keep the inputs to reproduce any downloaded converted image in the browser, including when resuming an interrupted update.
 
@@ -25,7 +25,7 @@ Keep the inputs to reproduce any downloaded converted image in the browser, incl
 1. Connect both Yamaha DIN ports to a standard USB MIDI interface. Use the VL-70m's **MIDI OUT**, put it in **VOICE** mode and save any unsaved voice edits.
 2. Under **Capture both VL-70m preset banks**, select **Connect to MIDI interface** and grant SysEx access. Select the input from the Yamaha and the output to it. Enter the receive channel and Device Number shown on the Yamaha.
 3. Select **Capture 256 presets**. The browser verifies the Yamaha identity, checks the bank and program on every recall, and validates each reply. Capture takes several minutes. Select **Save voice set** when it finishes.
-4. Choose the saved `.syx` under **Preset and Windlist files**, add `BEST-OF.LIB` and the local full-effects base package `89351DDE`, then build.
+4. Choose the saved `.syx` under **Preset and Windlist files**, add `BEST-OF.LIB` and a supported local full-effects base package, then build.
 
 When a standard MIDI interface filters the stock Andean dump, the browser temporarily normalizes two fields in the Yamaha's working voice, checks the resulting Element against the known stock fingerprint, and saves the valid SysEx reply as received. The final breakpoint changes from key 238 to key 0. Both keys are skipped at that position in the curve, so the change preserves Andean's sound. The browser reselects Andean to discard the temporary edits. If the fingerprint differs, use a ROM dump or the raw serial route below. Use either of those inputs to preserve the exact ROM bytes.
 
@@ -39,7 +39,7 @@ When a standard MIDI interface filters the stock Andean dump, the browser tempor
    python3 tools/capture_vl70m_bank.py /dev/cu.usbserial vl70m-bank.syx
    ```
 
-3. Select the resulting `.syx` under **Preset and Windlist files**. Select `BEST-OF.LIB` and the local full-effects base package `89351DDE`, then build.
+3. Select the resulting `.syx` under **Preset and Windlist files**. Select `BEST-OF.LIB` and a supported local full-effects base package, then build.
 
 The raw serial tool preserves high-bit Element bytes by reading the Yamaha's declared frame length. Use this route for modified voices with nonstandard SysEx data. The browser verifies all 256 reconstructed presets plus the 37 Windlist voices before offering the resulting package to the emulator or installer. [Yamaha List Book, MIDI bulk requests](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf#page=32)
 

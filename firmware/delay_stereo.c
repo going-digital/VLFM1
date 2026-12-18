@@ -74,6 +74,7 @@ static inline void store_line(struct fmpm_delay_stereo *delay, unsigned line, fl
 void fmpm_delay_stereo_process(struct fmpm_delay_stereo *delay, unsigned frames, float *stereo)
 {
     const struct fmpm_delay_stereo_config *cfg = delay->config;
+    const float left_input = delay->right_only ? 0.0f : 1.0f;
     for (unsigned frame = 0; frame < frames; ++frame, stereo += 2) {
         float left = fmpm_effect_filter(cfg->input_filter[0], delay->filter_state[0], stereo[0]);
         float right = fmpm_effect_filter(cfg->input_filter[1], delay->filter_state[1], stereo[1]);
@@ -84,7 +85,7 @@ void fmpm_delay_stereo_process(struct fmpm_delay_stereo *delay, unsigned frames,
         float b = delay->previous[1] * cfg->damping[1][0] + recent_right * cfg->damping[1][1];
         delay->previous[0] = recent_left;
         delay->previous[1] = recent_right;
-        float next_left = ((left + right * cfg->right_input[0]) + a * cfg->feedback[0][0]) +
+        float next_left = ((left * left_input + right * cfg->right_input[0]) + a * cfg->feedback[0][0]) +
                           b * cfg->feedback[0][1];
         float next_right = (right * cfg->right_input[1] + b * cfg->feedback[1][1]) +
                            a * cfg->feedback[1][0];

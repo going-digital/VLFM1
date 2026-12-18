@@ -98,7 +98,7 @@ fileInput.addEventListener("change", async () => {
   try {
     base = await readFirmware(file);
     if (romInput.files.length || windlistInput.files.length) {
-      get("package-info").textContent = "Base package 89351DDE verified.";
+      get("package-info").textContent = `Base package ${base.id} verified.`;
     } else {
       useFirmware(base);
     }
@@ -112,7 +112,7 @@ fileInput.addEventListener("change", async () => {
 
 function selectBuildInputs() {
   resetBuild();
-  if (base && !firmware) get("package-info").textContent = "Base package 89351DDE verified.";
+  if (base && !firmware) get("package-info").textContent = `Base package ${base.id} verified.`;
 }
 romInput.addEventListener("change", selectBuildInputs);
 windlistInput.addEventListener("change", selectBuildInputs);

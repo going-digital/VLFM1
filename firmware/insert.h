@@ -80,6 +80,7 @@ struct fmpm_insert_drive {
 void fmpm_insert_drive_init(struct fmpm_insert_drive *drive,
                             const uint16_t words[FMPM_NATIVE_INSERT_WORDS],
                             const float shape[FMPM_INSERT_COEFFICIENTS], float dry, float wet);
+void fmpm_meg_drive_parameters(unsigned drive, unsigned output, uint16_t *drive_word, uint16_t *output_word);
 void fmpm_insert_drive_init_meg(struct fmpm_insert_drive *drive,
                                const uint16_t words[FMPM_NATIVE_INSERT_WORDS],
                                const struct fmpm_meg_drive_config *config, float dry, float wet);

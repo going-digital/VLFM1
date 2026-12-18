@@ -208,6 +208,20 @@ static inline float meg_wet_gain(uint16_t level)
     return level * (6553.0f / 32768.0f) * (0x1.6a09e6p+3f / 32768.0f);
 }
 
+void fmpm_meg_drive_parameters(unsigned drive, unsigned output, uint16_t *drive_word, uint16_t *output_word)
+{
+    /* MU2000 gain words shared by Overdrive, Distortion and Amp Simulator.
+     * Below drive 10 the output compensation depends on drive. */
+    static const uint32_t low_drive_gain_q18[] = {
+        94149, 51058, 31974, 21852, 15901, 12072, 9486, 7641, 6296, 5274,
+    };
+    unsigned squared = output * output;
+    unsigned level = drive < 10 ? (squared * low_drive_gain_q18[drive]) >> 18 :
+                                   (squared * 35811u) >> 21;
+    *drive_word = 704u + 252u * drive + ((7612u * drive) >> 14);
+    *output_word = output && !level ? 1 : level;
+}
+
 void fmpm_insert_drive_init_meg(struct fmpm_insert_drive *drive,
                                const uint16_t words[FMPM_NATIVE_INSERT_WORDS],
                                const struct fmpm_meg_drive_config *config, float dry, float wet)

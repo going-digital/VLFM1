@@ -15,6 +15,7 @@ struct fmpm_exciter {
     float shaped, wet, dry;
 };
 
+void fmpm_exciter_controls(struct fmpm_exciter_config *config, unsigned drive, unsigned mix);
 void fmpm_exciter_process(struct fmpm_exciter *state, const struct fmpm_exciter_config *config,
                           unsigned frames, const float *mono, float *stereo);
 

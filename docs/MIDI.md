@@ -1,6 +1,6 @@
 # Yamaha SysEx controller edits
 
-Send Native Format messages over TRS or computer-facing USB MIDI. In **GLO → MIDI Setup**, enable **Receive SysEx** and choose **All** or the sender’s Yamaha device number. The examples use device 1, encoded as `10`. For devices 2–16, use `11`–`1F`. The firmware applies edits in MIDI order. Program Change and panel recall use the Yamaha's VOICE-mode behavior for Common Part settings, including recalls through VL-XG bank aliases. A recall also restores the selected voice's Element settings. See [Custom bank import](../USER_MANUAL.md#import-yamaha-custom-voices) and [Internal bulk dumps](#internal-bulk-dumps) for USB transfers. [Yamaha VL70-m List Book, Native Format](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf#page=31)
+Send Native Format parameter changes over TRS or computer-facing USB MIDI. In **GLO → MIDI Setup**, enable **Receive SysEx** and choose **All** or the sender’s Yamaha device number. The examples use device 1, encoded as `10`. For devices 2–16, use `11`–`1F`. Bulk transfers use the computer-facing USB MIDI port. [Yamaha VL70-m List Book, Native Format](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf#page=31)
 
 ## Voice banks
 
@@ -19,12 +19,28 @@ Here `n` is the Yamaha device number minus one and `ss` is the zero-based slot `
 
 Native dumps reference Preset 1, Preset 2, or one of the six Yamaha Custom models. Import a required Custom model before its Internal setup. Windlist references require the portable browser format. Native export contains the Yamaha fields of a panel-edited slot. VLFM1-specific settings outside Table 11 stay in local storage or a portable browser export. Imported native payloads can be read back byte for byte. During playback, the renderer takes effect fields absent from a native dump from its referenced model.
 
+## System, Current and Custom bulk dumps
+
+Send `F0 43 2n mm hh mmid ll F7` to request one block. The reply uses `F0 43 0n mm <size high> <size low> hh mmid ll <payload> cc F7` with the same checksum rule as Internal. You can also export from **GLO → Dump Out**.
+
+| Dump | Model | Addresses and behavior |
+| --- | --- | --- |
+| System | `57` native, `4C` XG | `00 00 00`. The native block has 24 bytes and the XG block has 7 bytes. An import changes the live settings. Press **SAVE** on a global settings page to store them. |
+| Current | `57` | Send the 15 blocks in the order listed in the [Current layout](midi-bank-layout.json). The voice header starts a transfer. A complete valid dump replaces the working voice in memory. Export it again to keep a copy. Recall another voice to leave the working copy. |
+| Custom | `57` | Common uses `30 00 ss`, Element uses `31 00 ss`, and `ss` is the zero-based slot `00`–`05`. Request either block. On import, a matching pair saves the slot. |
+
+Leave at least 150 ms between individual requests or incoming frames, especially when sending a bank. Native SYSTEM data represents receive channels 1–16 or All. VLFM1 stores its additional controller settings in its local system setup. [Yamaha VL70-m List Book, Bulk Dump](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf#page=32)
+
 ## Global controller setup
 
 Send `F0 43 1n 57 00 00 aa vv F7` with the Yamaha device number minus one in `n`. Changes apply immediately. To retain them after restart, use **SAVE** from one of the controller pages.
 
 | Hex address | Setting | Value |
 | --- | --- | --- |
+| `00` | Master Tune | Four nibbles, `00 04 00 00` for zero, steps of 0.1 cent |
+| `04` | MIDI Master Volume | `00`–`7F` |
+| `06` | System Transpose | `28`–`58` for −24 to +24 semitones, `40` for zero |
+| `07` | Dump interval | `00`–`04` for 50, 100, 150, 200 or 300 ms |
 | `0A` | Receive channel | `00`–`0F` for channels 1–16, `10` for All. Choose Off from the panel. |
 | `0B` | Breath input | `00` for CC2, `01` for CC11 |
 | `0C` | Breath curve | `30`–`50` for −16 to +16, `40` for zero |
@@ -34,7 +50,11 @@ Send `F0 43 1n 57 00 00 aa vv F7` with the Yamaha device number minus one in `n`
 | `11`–`13` | Velocity depth, velocity offset, Touch EG time | `00`–`7F` |
 | `14`–`17` | AT low depth, low offset, high depth, high offset | `00`–`7F` |
 
-XG System On (`F0 43 1n 4C 00 00 7E 00 F7`) and VOICE Mode On (`F0 43 1n 57 00 00 7E 01 F7`) apply the Yamaha controller reset rules. They restore BC/WX, CC2 and curve zero if Breath lock is off, and restore Normal if WX lip lock is off. The native VL-XG mode message (`F0 43 1n 57 00 00 7E 00 F7`) uses the same controller reset and MIDI Thru behavior as XG System On. The currently loaded voice and the VLFM1 receive-channel selection remain in place. The FM-1 maps both Yamaha channel lists into one setting. [Yamaha VL70-m List Book, System Parameters](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf#page=33)
+XG System On (`F0 43 1n 4C 00 00 7E 00 F7`) and native VL-XG mode (`F0 43 1n 57 00 00 7E 00 F7`) enter VL-XG. VOICE Mode On (`F0 43 1n 57 00 00 7E 01 F7`) returns to Voice mode. These messages restore BC/WX, CC2 and curve zero if Breath lock is off, and restore Normal if WX lip lock is off. They leave the current voice in place. [Yamaha VL70-m List Book, System Parameters](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf#page=33)
+
+## VL-XG part selection
+
+In VL-XG, `F0 43 1n 4C 09 pp 00 01 F7` assigns the VL synth to part `pp` (`00`–`0F`). Use `00` as the last data byte to disable the selected part. `F0 43 1n 4C 08 pp 04 cc F7` sets its receive channel to `00`–`0F` or disables channel reception with `7F`. Part and Misc edits to other parts are ignored by the local synth. A successful MIDI Program Change retains working Common Part and effect settings and loads the new physical model. In Voice mode, a program change restores the voice's Common Part settings. [Yamaha VL70-m List Book, XG part parameters](https://data.yamaha.com/files/download/other_assets/7/314687/VL70mG2.pdf#page=43)
 
 Run [the controller check](../fm1/controller-check.txt) with the staged panel simulator to exercise the GLO controls, Velocity and Touch EG, SysEx filtering, MIDI Thru, and saving across reboot.
 

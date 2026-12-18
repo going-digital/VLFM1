@@ -15,12 +15,15 @@ struct fmpm_delay_stereo {
     float *history[2];
     unsigned length[2], head[2], age[4], writer[4], elapsed, max_age;
     float filter_state[2][3], previous[2];
+    unsigned right_only;
 };
 
 /* Compact playback of the archived software's four-sample-rounded schedule.
  * Keep config resident. Live histories share the caller's storage. */
 int fmpm_delay_stereo_reset(struct fmpm_delay_stereo *delay, const struct fmpm_delay_stereo_config *config,
                             float *history, unsigned capacity);
+int fmpm_delay_stereo_parameters(struct fmpm_delay_stereo_config *config, const uint8_t *variation,
+                                  const float dry[2], const float wet[2]);
 void fmpm_delay_stereo_process(struct fmpm_delay_stereo *delay, unsigned frames, float *stereo);
 
 #endif

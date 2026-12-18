@@ -1,64 +1,64 @@
 {
-  "templateSha256": "2156526b0078320dea0c77b44ead09644cfd26ac1586bec9c4acc3bc44c1b0dd",
+  "templateSha256": "5125173956f8191df2dffe40c2ee51edd67527c1f2b0155fef85a78eebf89011",
   "slots": {
     "demo_songs": {
-      "offset": 699604,
+      "offset": 702652,
       "size": 200
     },
     "factory_bank": {
-      "offset": 217608,
+      "offset": 220656,
       "size": 393216
     },
     "factory_bank_size": {
-      "offset": 610828,
+      "offset": 613876,
       "size": 4
     },
     "factory_breath_curves": {
-      "offset": 616776,
+      "offset": 619824,
       "size": 4224
     },
     "factory_initial": {
-      "offset": 610832,
+      "offset": 613880,
       "size": 5848
     },
     "factory_internal_offset": {
-      "offset": 610824,
+      "offset": 613872,
       "size": 4
     },
     "factory_pan_gains": {
-      "offset": 621128,
+      "offset": 624176,
       "size": 512
     },
     "factory_post": {
-      "offset": 616680,
+      "offset": 619728,
       "size": 96
     },
     "factory_send_gains": {
-      "offset": 621768,
+      "offset": 624816,
       "size": 512
     },
     "factory_tables": {
-      "offset": 622900,
+      "offset": 625948,
       "size": 43934
     },
     "factory_volume_codes": {
-      "offset": 621640,
+      "offset": 624688,
       "size": 128
     },
     "factory_wx_expand": {
-      "offset": 621000,
+      "offset": 624048,
       "size": 128
     },
     "factory_xg_voices": {
-      "offset": 622280,
+      "offset": 625328,
       "size": 620
     },
     "patch_curves": {
-      "offset": 699804,
+      "offset": 702852,
       "size": 414
     },
     "rom_pressure": {
-      "offset": 666834,
+      "offset": 669882,
       "size": 32768
     }
   },

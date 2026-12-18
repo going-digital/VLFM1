@@ -40,6 +40,7 @@ struct fmpm_performance {
     const struct fmpm_xg_voice *xg_voices;
     /* The caller owns the slot pointers and their records. A null entry is empty. */
     const uint8_t *const *custom_voices;
+    bool factory_custom;
     const struct fmpm_internal_voice *const *internal_groups;
     const uint8_t *internal_factory;
     uint32_t held[4];
@@ -47,12 +48,13 @@ struct fmpm_performance {
     uint8_t note_pan;
     uint8_t sources[128];
     uint8_t rpn[2], nrpn[2], rpn_seen, nrpn_seen, parameter_kind;
-    int8_t fine_tuning, coarse_tuning;
-    uint8_t receive_channel, bank, program;
+    int8_t fine_tuning, coarse_tuning, system_transpose;
+    int16_t master_tuning; /* tenths of a cent, persisted by the application */
+    uint8_t receive_channel, bank, program, master_volume;
     uint8_t active_note, velocity, xg_voice_count;
     uint8_t custom_edit_mask, custom_model_options_mask;
     uint8_t breath_mode, breath_velocity_depth, breath_velocity_offset;
-    bool overrides_active;
+    bool overrides_active, xg_mode;
 };
 
 enum { FMPM_SOURCE_CHANNEL_PRESSURE = 96, FMPM_SOURCE_BEND_MSB = 98, FMPM_SOURCE_BEND_LSB = 99 };
@@ -88,6 +90,8 @@ int fmpm_performance_init(struct fmpm_performance *state,
  * performance instance, and patch selection uses it in place of raw scratch. */
 const struct fmpm_internal_voice *fmpm_performance_internal(const struct fmpm_performance *state, unsigned slot,
                                                             struct fmpm_internal_voice *factory);
+bool fmpm_custom_model_available(const struct fmpm_performance *state, unsigned program);
+int fmpm_factory_custom_program(unsigned slot);
 const uint8_t *fmpm_performance_voice_record(struct fmpm_performance *state, unsigned bank, unsigned program,
                                              uint8_t scratch[FMPM_PATCH_GROUP_BYTES]);
 void fmpm_performance_cache_patches(struct fmpm_performance *state, struct fmpm_patch_cache *cache);

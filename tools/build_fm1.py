@@ -1311,7 +1311,7 @@ def main():
         parser.error(f"Could not find fm1-base builder at {builder}")
     layout.mkdir(parents=True, exist_ok=True)
     for name in ("app.c", "panel_lcd.inc", "home_lcd.inc", "home_lcd_font.inc", "home_lcd_font-LICENSE.txt",
-                 "effect_resolver.inc", "voice_editor.inc",
+                 "effect_resolver.inc", "delay_parameters.inc", "voice_editor.inc",
                  "controller.h", "controller.inc", "controller_sysex.inc", "controller_menu.inc", "internal_store.inc", "internal_midi.inc"):
         shutil.copyfile(project / "fm1" / name, layout / name)
     app_header = (project / "fm1" / "app.h").read_text()

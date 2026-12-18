@@ -65,13 +65,13 @@ def main():
               "expect custom_save 2", "flash_fail 0", *reply(63, changes[63]),
               f"sysex {bulk(original, 63).hex()}", "wait 150", "expect custom_save 1",
               *reply(63, original), "expect engine_failed 0"]
-    missing_model = bytearray(original)
-    missing_model[0x3B:0x3D] = bytes((2, 0))
-    lines += [f"sysex {bulk(missing_model, 63).hex()}", "wait 150", "expect custom_save 2", *reply(63, original)]
+    custom_model = bytearray(original)
+    custom_model[0x3B:0x3D] = bytes((2, 0))
+    lines += [f"sysex {bulk(custom_model, 63).hex()}", "wait 150", "expect custom_save 1", *reply(63, custom_model), *recall(63, custom_model)]
     lines += ["midi TRS B0 00 21", "midi TRS B0 20 00", "midi TRS C0 00 00", "wait 30",
               "tap SAVE", "tap SEL", "wait 40", "tap HOME", "expect custom_slots 1",
-              f"sysex {bulk(missing_model, 63).hex()}", "wait 150", "expect custom_save 1",
-              *reply(63, missing_model), *recall(63, missing_model)]
+              f"sysex {bulk(custom_model, 63).hex()}", "wait 150", "expect custom_save 1",
+              *reply(63, custom_model), *recall(63, custom_model)]
     script = args.output / "native.panel"
     script.write_text("\n".join(lines) + "\n")
     subprocess.run([args.simulator.resolve(), script.resolve(), args.output.resolve()], check=True)

@@ -6,6 +6,15 @@
 #include <stdbool.h>
 
 enum { FMPM_CUSTOM_BANK = 2, FMPM_CUSTOM_SLOTS = 6 };
+enum { FMPM_NATIVE_SYSTEM = 0x00, FMPM_NATIVE_CUSTOM_COMMON = 0x30, FMPM_NATIVE_CUSTOM_ELEMENT = 0x31 };
+enum { FMPM_NATIVE_SYSTEM_BYTES = 24, FMPM_XG_SYSTEM_BYTES = 7 };
+enum { FMPM_CURRENT_BLOCKS = 15 };
+struct fmpm_current_block {
+    uint8_t high, mid, low;
+    uint16_t offset, bytes;
+};
+extern const struct fmpm_current_block fmpm_current_blocks[FMPM_CURRENT_BLOCKS];
+int fmpm_current_block_index(unsigned model, unsigned high, unsigned mid, unsigned low);
 enum { FMPM_CUSTOM_EDIT_BYTES = FMPM_PATCH_BYTES + sizeof(struct fmpm_voice_overrides) };
 enum { FMPM_CUSTOM_LEGACY_EDIT_BYTES = FMPM_PATCH_BYTES + FMPM_LEGACY_OVERRIDE_BYTES };
 
@@ -18,8 +27,8 @@ struct fmpm_custom_bulk_reader {
 
 struct fmpm_custom_block {
     const uint8_t *payload;
-    uint8_t device, slot;
-    bool element, internal, request;
+    uint8_t device, slot, address, mid, model;
+    bool request;
 };
 
 struct fmpm_custom_voice {
@@ -27,8 +36,8 @@ struct fmpm_custom_voice {
     uint8_t device, slot, received;
 };
 
-/* Zero-initialize the reader. Returns 1 for a checked Custom or Internal block (including an
- * Internal request), 0 when incomplete or unrelated, or -1 when malformed.
+/* Zero-initialize the reader. Returns 1 for a checked bulk block or request,
+ * 0 when incomplete or unrelated, or -1 when malformed.
  * The decoded block borrows the reader's buffer until the next byte. */
 int fmpm_custom_bulk_feed(struct fmpm_custom_bulk_reader *reader, uint8_t byte,
                           struct fmpm_custom_block *block);

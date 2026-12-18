@@ -51,7 +51,9 @@ done < profiles/360/asset-inputs.txt
 
 ## Compile the full-effects 360 MHz profile
 
-The build script copies the pinned platform, applies the 360 MHz platform patch, and stages the C profile and local inputs. The target package is `build/vlfm1-360/app/build/fmpm.fwsc`.
+The [stock plus Windlist build](#zx0-stock-plus-windlist) is the full-effects build with all 293 presets. It uses Salvador and ZX0, as does the [browser ROM-only build](BROWSER.md). Use the command below to prepare the full-effects sources and platform. Add `--stage-only` if you only need the template for ZX0.
+
+Without `--stage-only`, this command produces the separate 256-preset stock package at `build/vlfm1-360/app/build/fmpm.fwsc`. That package uses LZ4 and checks all preset records after repacking them into four-voice blocks.
 
 ```sh
 python tools/build_360.py local/deps/fm1-base local/assets/360-stock \
@@ -82,13 +84,11 @@ python tools/reconstruct_windlist.py local/vl70m_swapped.bin local/BEST-OF.LIB \
 
 ### LZ4 replacement bank
 
-Copy the full-effects application stage and set `app_end = 0xB2000` in the copy's `fm1.toml`. Then run:
+Use the full-effects application stage as the template. This mode replaces all 256 presets with the reconstructed bank, including the Windlist substitutions.
 
 ```sh
-cp -R build/vlfm1-360/app build/vlfm1-windlist-template
-# Set app_end = 0xB2000 in build/vlfm1-windlist-template/fm1.toml.
 python tools/convert_vl70m_rom.py local/windlist/windlist.bin \
-  --template build/vlfm1-windlist-template --fm1-base build/vlfm1-360/platform \
+  --template build/vlfm1-360/app --fm1-base build/vlfm1-360/platform \
   --sdk "$AC79_SDK" --output build/vlfm1-windlist
 ```
 
@@ -113,6 +113,6 @@ python tools/pack_zx0_presets.py local/vl70m_swapped.bin local/windlist/windlist
 python build/vlfm1-360/platform/tools/build.py build/vlfm1-zx0/firmware --sdk "$AC79_SDK"
 ```
 
-The ZX0 packer defaults to one compressed stream per voice to reduce decoding work on a cache miss. It expands the app slot to at least `0xB8000` for these streams. The package adds Windlist as **BANK 3** on the panel. Use Bank Select MSB 33, LSB 4, and Program Change 0–36. The Yamaha-standard LSB 3 selects **INTERNAL** in current firmware. The generated `windlist-programs.tsv` maps those voices back to the published positions. [Cold-recall validation](VALIDATION.md#zx0-stock-plus-windlist)
+The ZX0 packer defaults to one compressed stream per voice to reduce decoding work on a cache miss. It expands the full-effects app slot to at least `0xBA000` for these streams. Persistent settings and voice storage still begin at `0xC0000`. The package adds Windlist as **BANK 3** on the panel. Use Bank Select MSB 33, LSB 4, and Program Change 0–36. The Yamaha-standard LSB 3 selects **INTERNAL** in current firmware. The generated `windlist-programs.tsv` maps those voices back to the published positions. [Cold-recall validation](VALIDATION.md#zx0-stock-plus-windlist)
 
 The ZX0 profile queues four 256-frame blocks for live wired playback and USB capture. At 44.1 kHz, the two blocks added since the earlier ZX0 build account for about 11.6 ms of extra live latency.

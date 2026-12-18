@@ -80,6 +80,7 @@ int fmpm_synth_select(struct fmpm_synth *synth, unsigned bank, unsigned program,
                       uint8_t scratch[FMPM_PATCH_GROUP_BYTES]);
 /* Replace the current voice with a decoded record and reset articulation. */
 int fmpm_synth_replace_voice(struct fmpm_synth *synth, const uint8_t record[FMPM_PATCH_BYTES]);
+int fmpm_synth_apply_current(struct fmpm_synth *synth, const struct fmpm_preset *preset);
 int fmpm_synth_preview_parts(struct fmpm_synth *synth, const uint8_t *common,
                              const uint8_t *element, const uint8_t *controls, const struct fmpm_voice_overrides *edit);
 int fmpm_synth_preview_voice(struct fmpm_synth *synth, const uint8_t record[FMPM_PATCH_BYTES],

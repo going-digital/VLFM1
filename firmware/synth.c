@@ -282,7 +282,7 @@ static int apply_gain(struct fmpm_synth *synth, uint8_t pressure, uint16_t *driv
     struct fmpm_coefficient_write writes[FMPM_GAIN_WRITES];
     struct fmpm_gain_context context = {
         .key = state->key, .event_key = state->event_key, .amplitude_gain = state->amplitude_gain,
-        .pressure = pressure, .master_volume = 127,
+        .pressure = pressure, .master_volume = synth->performance.master_volume,
     };
     if (fmpm_gain_coefficients(&synth->performance.preset, tables->presets, tables->envelopes,
                                 tables->modulation, synth->performance.sources, context, writes) != 0)
@@ -603,6 +603,22 @@ int fmpm_synth_select(struct fmpm_synth *synth, unsigned bank, unsigned program,
 int fmpm_synth_replace_voice(struct fmpm_synth *synth, const uint8_t record[FMPM_PATCH_BYTES])
 {
     return fmpm_synth_preview_voice(synth, record, NULL);
+}
+
+int fmpm_synth_apply_current(struct fmpm_synth *synth, const struct fmpm_preset *preset)
+{
+    struct fmpm_performance *performance = &synth->performance;
+    if (fmpm_preset_mode(preset) < 0 || preset->element[0x42] > preset->element[0x43] ||
+        preset->element[0x43] >= 128 || preset->part[0x0f] > preset->part[0x10] ||
+        preset->header[10] > 2 || preset->header[13] > 1)
+        return 1;
+    performance->preset = *preset;
+    performance->overrides_active = true;
+    fmpm_performance_control_change(performance, 120, 0);
+    if (start_control(synth, RELOAD_VOICE) == 0)
+        return 0;
+    int result = fmpm_synth_select(synth, performance->bank, performance->program, NULL);
+    return result < 0 ? result : 1;
 }
 
 int fmpm_synth_preview_voice(struct fmpm_synth *synth, const uint8_t record[FMPM_PATCH_BYTES],

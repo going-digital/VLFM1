@@ -13,6 +13,12 @@ struct fmpm_compressor {
     float input, filtered, delayed;
 };
 
+/* Adjust coefficients from the saved Yamaha control values. */
+void fmpm_compressor_controls(struct fmpm_compressor_config *config,
+                              unsigned attack, unsigned threshold, unsigned output);
+
+void fmpm_compressor_release_ratio(struct fmpm_compressor_config *config, unsigned release, unsigned ratio);
+
 void fmpm_compressor_process(struct fmpm_compressor *state, const struct fmpm_compressor_config *config,
                              unsigned frames, const float *mono, float *stereo);
 

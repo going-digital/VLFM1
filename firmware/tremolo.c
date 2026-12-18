@@ -13,6 +13,21 @@ typedef double live_sample;
 
 enum { PHASE_MASK = 0x7fffff, PHASE_HALF = 0x400000 };
 
+void fmpm_tremolo_rate(struct fmpm_tremolo_config *config, unsigned rate)
+{
+    /* Native clock codes for the upper, nonuniform portion of the control. */
+    static const uint8_t upper_clocks[] = {
+        33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 46, 48, 50, 52,
+        54, 56, 58, 60, 62, 64, 66, 68, 72, 76, 80, 84, 88, 92, 96, 100,
+        104, 108, 112, 116, 120, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138,
+        139, 141, 143, 145, 147, 149, 151, 153, 155, 157, 159, 161, 163, 167, 171,
+    };
+    unsigned clock = rate < 65 ? (rate + 1u) >> 1 : upper_clocks[rate - 65u];
+    config->increment = clock << 6;
+    config->step = config->increment * 0x1p-22f;
+    config->keep = 1.0f - config->step;
+}
+
 void fmpm_tremolo_reset(struct fmpm_tremolo *state, float *history)
 {
     *state = (struct fmpm_tremolo){.history = history};

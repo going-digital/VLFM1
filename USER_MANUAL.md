@@ -85,7 +85,7 @@ The FM-1 follows the Yamaha's select-and-adjust workflow. Turn **SELECT** to hig
 | **FX** | EFFECT | Opens **Reverb**, **Chorus**, **Variation**, **Distortion**, and **FX Setup** for the voice being edited. |
 | **GLO** | BREATH / UTIL / MIDI/WX | From HOME, opens **Wind**. Turn **SELECT** to choose MIDI channel, breath input, breath curve, or WX Lip. Turn **K1** to change it. Turn K1 clockwise for WX Expand and counterclockwise for Normal. Press **SAVE** to store the controller setup and keyboard octave. |
 | **GLO** again | UTIL | Opens the global page chooser. Turn **SELECT** and press **SEL** to open a page in the [global menu](#global-menu). |
-| **SAVE** | STORE | Copies a voice from HOME. Stores a draft in the editor or the complete controller setup on any of its five global pages. |
+| **SAVE** | STORE | Copies a voice from HOME. Stores a draft in the editor or the system and controller setup from a global settings page. |
 | **SEQ**, then **PLAY/STOP** | UTIL → DEMO | Opens the demo list, then starts or stops playback. |
 | **MASTER** / **OCT− / OCT+** | POWER/VOL / FM-1 keyboard | Sets output volume or shifts onboard keys up to two octaves each way. Incoming MIDI keeps its original note numbers. |
 
@@ -93,11 +93,11 @@ The FM-1 uses the Yamaha's standalone voice workflow with one active voice, two 
 
 ### Global menu
 
-From **HOME**, press **GLO** once for **Wind** and twice for the chooser. In the chooser, turn **SELECT** to a page and press the **SEL** button to open it. On controller pages, turn **SELECT** to move between rows and **K1** to change a value. **GLO** returns from a page to the chooser. **HOME** returns to the voice display. **SAVE** on any controller page stores all five controller pages together with the panel keyboard octave.
+From **HOME**, press **GLO** once for **Wind** and twice for the chooser. In the chooser, turn **SELECT** to a page and press the **SEL** button to open it. On settings pages, turn **SELECT** to move between rows and **K1** to change a value. **GLO** returns from a page to the chooser. **HOME** returns to the voice display. **SAVE** on a settings page stores the complete system and controller setup together with the panel keyboard octave.
 
 | Page | Fields in screen order |
 | --- | --- |
-| **Wind** | MIDI channel, Breath input, Breath curve, WX lip |
+| **Wind** | MIDI channel, Breath in, Breath curve, WX lip |
 | **USB** | **SEL** switches between USB device mode and USB MIDI host mode |
 | **Bluetooth MIDI** | **SELECT** chooses a device and **SEL** connects or disconnects it |
 | **Bluetooth audio** | Device, Scan, Connect, Reconnect last, Disconnect, Switch output. Available in builds with Bluetooth audio |
@@ -105,7 +105,11 @@ From **HOME**, press **GLO** once for **Wind** and twice for the chooser. In the
 | **Breath** | Mode, Velocity depth, Velocity offset, Touch EG time |
 | **Touch EG** | AT low depth, AT low offset, AT high depth, AT high offset |
 | **MIDI Setup** | Breath lock, WX lip lock, Receive SysEx, Device number |
-| **MIDI Thru** | MIDI output, Note filter |
+| **MIDI Thru** | Output, Note filter |
+| **Sound module** | Voice or VL-XG mode, XG part 1–16 or Off |
+| **System tuning** | Master Tune, Transpose, MIDI volume |
+| **Dump Out** | System, Current, Custom bank or Internal bank. **K1** sets the interval between blocks and **SEL** starts the USB MIDI dump |
+| **Initialize** | System Initialize or Factory Set. Press **SEL** to choose the action and **SEL** again to confirm |
 
 **Wind → MIDI channel** accepts 1–16, **All**, or **Off**. **All** merges channels into the single voice. **Off** disables playing and controlling the synth with MIDI channel messages. The panel keyboard, onboard demos and enabled Yamaha SysEx still work.
 
@@ -113,7 +117,13 @@ From **HOME**, press **GLO** once for **Wind** and twice for the chooser. In the
 
 **MIDI Setup → Breath lock** preserves the mode, breath input and curve when a sequencer sends Yamaha XG System On or Voice Mode On. **WX lip lock** independently preserves the lip mode. On a fresh setup both locks are off. An existing saved Wind setup is migrated with both locks on so its previous choices survive those messages. **Receive SysEx** and **Device number** apply to Yamaha parameter edits and Custom dumps. Device number **All** accepts every Yamaha device number. The VLFM1 browser librarian and updater use their own protocol.
 
-**MIDI Thru → MIDI output** defaults to **Off**. **USB** forwards incoming MIDI channel messages to the computer in USB device mode. **Bluetooth** forwards them to the computer or mobile device connected over Bluetooth MIDI. A packet never goes back to its incoming connection. Set **Note filter** to a channel to suppress forwarded note-on and note-off on that channel, or **Thru** to pass every channel. The filter leaves local playing and other MIDI channel messages alone. A numbered filter follows receive-channel changes made from the panel. After XG System On it also follows a successful VL-XG bank-alias program change. The FM-1's TRS MIDI jack is input-only.
+**MIDI Thru → MIDI output** defaults to **Off**. **USB** forwards MIDI channel messages to the computer in USB device mode. **Bluetooth** forwards them to a connected Bluetooth MIDI device. A packet never goes back to its incoming connection. In VL-XG mode, the selected part plays locally and other channel messages can pass through. Set **Note filter** to suppress forwarded note-on and note-off on one channel, or choose **Thru** to pass those notes. The filter leaves local playing and other MIDI channel messages alone. The FM-1's TRS MIDI jack is input-only.
+
+**Sound module → Voice** uses the receive channel set under **Wind**. **VL-XG** uses the selected part and initially listens on that part's MIDI channel. A sequencer can assign a different receive channel to the part. Supported working Part and effect settings carry over on program changes in VL-XG. Selecting an unmapped XG program silences the part until you select a mapped voice.
+
+**System tuning → Master Tune** adjusts the tuning of the next note in tenths of a cent. **System Transpose** shifts it by up to two octaves either way. These controls apply to incoming MIDI as well as the panel keys. **MIDI Master Volume** adjusts synth level independently of the physical MASTER knob.
+
+**Initialize → System Initialize** restores the default system and controller settings. **Factory Set** also clears saved Custom and Internal edits, reinstates the Yamaha setups on ROM-derived builds and returns to Bank 1, Program 1. Back up the saved voices from **Dump Out** before running Factory Set. Start a reset between phrases to allow the flash writes to finish.
 
 The FM-1 receives standard MIDI from WX and breath-controller interfaces. The original Yamaha's analog breath jack and dedicated WX connector have no FM-1 counterpart. See the [VL70-m controller settings](https://mybreathmymusic.com/wp-content/uploads/2016/05/Yamaha-VL70m-manual-English.pdf#page=100) and the [VLFM1 SysEx message table](docs/MIDI.md#global-controller-setup).
 
@@ -177,11 +187,25 @@ String models also show a **String Resonator** switch and eleven parameters. Tur
 
 Turn **K1** on **Type** within an effect block to load a captured setup for that block. The other blocks keep their settings. The type loads that block's captured algorithm and mixer values, and the voice keeps its part send levels. **FX Setup** loads a captured configuration across all four blocks at once. The setup number is an index in the effects catalog. The renderer derives the effects from the saved parameter values.
 
-The individual blocks offer sends, returns, pan and cross-sends. For Chorus, Celeste and Flanger, use **LFO rate** in the **Chorus** block to set the speed. Supported EQs also expose gain, frequency, mid width, and applicable assignment or connection settings. Other algorithm parameters come from the selected capture. Supported effect combinations share the available delay memory.
+The individual blocks offer sends, returns, pan and cross-sends. For Chorus, Celeste and Flanger, use **LFO rate** in the **Chorus** block to set the speed. Supported EQs expose gain, frequency, mid width, and applicable assignment or connection settings.
+
+In the full-effects build, **Variation** has these additional controls.
+
+| Algorithm | Editable settings |
+| --- | --- |
+| Delay L/C/R, Delay L/R, Echo and Cross Delay | Tap times in tenths of a millisecond, feedback, high damping, filter cutoffs, insert dry/wet balance and connection. Delay L/C/R also has center level, Echo has a second-tap level, and Cross Delay has left, right and both input choices. |
+| Compressor insert and system return | Attack, release, threshold and output level. The release control uses the measured MU2000 response, with codes 15–67 sharing the longest release. Native SysEx can also choose the three factory-supported ratio curves. |
+| Aural Exciter insert | Drive and harmonic mix. The input and output filters use the selected setup. |
+| Tremolo insert | LFO rate. Depth, phase and filtering use the selected setup. |
+| Overdrive, Distortion and Amp Simulator | Drive, output level and insert dry/wet balance. The selected setup supplies the filters and amp model. Look in **Distortion** or **Variation**, depending on the slot. |
+
+Reverb and Variation share delay memory. An edited setting that exceeds the available history bypasses that delay and uses the saved direct level. Untouched factory setups retain their captured coefficients. [Yamaha VL70-m List Book, effect parameters](https://jp.yamaha.com/files/download/other_assets/5/317955/VL70mE2.pdf#page=19)
 
 The firmware reads Yamaha-size Custom records and earlier FM-1 records with either extension. The FM-1 Common extension is 56 bytes. A slot with String Resonator or Transition timing enabled uses one additional byte to store its model options. Importing a Yamaha Custom dump replaces the whole slot with the settings from the dump and resets the FM-1 model options.
 
 ## Import Yamaha Custom voices
+
+With the factory setup derived from the ROM, C1–C6 start with Jurassic, Formula, Waterphn, SpcHorse, DinoPerc and Jason. You can back up all six from **GLO → Dump Out → Custom bank** or request a single slot's Common and Element blocks over USB MIDI.
 
 1. To make a dump on a Yamaha VL70-m, connect its **MIDI OUT** to your computer’s MIDI interface and start capture in a SysEx librarian. On the Yamaha, open **UTIL → DUMPOUT → CUSTOM**, use **VALUE** to choose **ALL** or **C1–C6**, and confirm with **ENTER**. Save the capture as a raw `.syx` file. [Yamaha VL70-m owner’s manual, Dump Out](https://mybreathmymusic.com/wp-content/uploads/2016/05/Yamaha-VL70m-manual-English.pdf#page=103)
 2. Connect the FM-1 to the computer and confirm **USB device** on the **USB** page. Check **MIDI Setup** for **Receive SysEx On** and a matching **Device number** or **All**. Return to **HOME** so you can see the import status.
@@ -189,7 +213,7 @@ The firmware reads Yamaha-size Custom records and earlier FM-1 records with eith
 4. Wait for **Custom saved**. A complete transfer replaces the existing voice in that slot and saves automatically. Send dumps between phrases, since writing to flash can pause audio. A rejected or failed replacement leaves the previous saved voice available.
 5. Use **SEL** or **SELECT** on HOME to reach **Custom**, then turn **PRESET**. Slots persist after power cycling. From a controller, use the Custom bank values in the table above.
 
-The import accepts the VL70-m **Custom** format. The Yamaha’s **INTERNL** format has its own transfer procedure below. **CURRENT**, **SYSTEM**, and the stock FM-1’s DX7 banks use different formats. Keep the original SysEx files as your backup. The synth uses the saved pan and dry level. The firmware plays saved effect settings for supported profiles and allows live edits to compatible EQ settings and effect sends and returns. A voice saved with dry level zero plays only when an active effect can supply a wet signal. Unmatched effect profiles bypass the affected processor. A program recall restores the settings from the imported dump.
+The import accepts the VL70-m **Custom** format. The Yamaha’s **INTERNL** format has its own transfer procedure below. **CURRENT**, **SYSTEM**, and the stock FM-1’s DX7 banks use different formats. Keep the original SysEx files as your backup. The synth uses the saved pan and dry level. It resolves supported effects from their saved settings, including the editable Variations listed above. Other configurations require a matching capture. A voice saved with dry level zero plays only when an active effect can supply a wet signal. A program recall restores the settings from the imported dump.
 
 ## Transfer Yamaha Internal voices
 
